@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "echo \"$CLAUDE_TOOL_INPUT\" | grep -q '\\.swift' && ./scripts/swiftlint.sh"
+            "command": "echo \"$CLAUDE_TOOL_INPUT\" | grep -q '\\.swift' && ./scripts/swiftformat.sh && ./scripts/swiftlint.sh"
           }
         ]
       }
