@@ -1,0 +1,68 @@
+excluded:
+  - .build
+  - Frameworks
+  - GhosttyKit.xcframework
+
+disabled_rules:
+  - todo
+  - trailing_comma
+
+opt_in_rules:
+  - array_init
+  - closure_end_indentation
+  - closure_spacing
+  - collection_alignment
+  - contains_over_filter_count
+  - contains_over_first_not_nil
+  - contains_over_range_nil_comparison
+  - empty_collection_literal
+  - empty_count
+  - empty_string
+  - first_where
+  - flatmap_over_map_reduce
+  - implicit_return
+  - joined_default_parameter
+  - last_where
+  - modifier_order
+  - overridden_super_call
+  - prefer_self_in_static_references
+  - prefer_self_type_over_type_of_self
+  - redundant_nil_coalescing
+  - redundant_type_annotation
+  - sorted_first_last
+  - toggle_bool
+  - unneeded_parentheses_in_closure_argument
+  - vertical_whitespace_closing_braces
+
+line_length:
+  warning: 120
+  error: 200
+
+type_body_length:
+  warning: 200
+  error: 400
+
+file_length:
+  warning: 400
+  error: 800
+
+function_body_length:
+  warning: 50
+  error: 100
+
+cyclomatic_complexity:
+  ignores_case_statements: true
+  warning: 15
+  error: 30
+
+identifier_name:
+  min_length: 1
+  max_length: 60
+
+type_name:
+  min_length: 3
+  max_length: 60
+
+nesting:
+  type_level: 3
+  function_level: 3

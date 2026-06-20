@@ -1,0 +1,20 @@
+--swiftversion 6.0
+--indent 2
+--indentcase false
+--trimwhitespace always
+--voidtype void
+--wraparguments preserve
+--wrapparameters preserve
+--wrapcollections preserve
+--wrapconditions after-first
+--maxwidth 120
+--closingparen balanced
+--commas inline
+--stripunusedargs closure-only
+--self remove
+--semicolons never
+--importgrouping alpha
+--extensionacl on-declarations
+--header ignore
+
+--exclude .build,Frameworks,GhosttyKit.xcframework

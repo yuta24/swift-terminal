@@ -3,12 +3,16 @@ import GhosttyKit
 import QuartzCore
 
 public class TerminalView: NSView {
+  private nonisolated(unsafe) var surface: ghostty_surface_t?
+  public nonisolated(unsafe) var onClose: (() -> Void)?
 
-  nonisolated(unsafe) private var surface: ghostty_surface_t?
-  nonisolated(unsafe) public var onClose: (() -> Void)?
+  override public var isFlipped: Bool {
+    true
+  }
 
-  override public var isFlipped: Bool { true }
-  override public var acceptsFirstResponder: Bool { true }
+  override public var acceptsFirstResponder: Bool {
+    true
+  }
 
   override public init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -146,7 +150,9 @@ public class TerminalView: NSView {
 
   override public func updateTrackingAreas() {
     super.updateTrackingAreas()
-    for area in trackingAreas { removeTrackingArea(area) }
+    for area in trackingAreas {
+      removeTrackingArea(area)
+    }
     addTrackingArea(NSTrackingArea(
       rect: bounds,
       options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
