@@ -6,6 +6,10 @@
 	objectVersion = 90;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		987F0CE32FE6E0DB00AE5409 /* Terminal in Frameworks */ = {isa = PBXBuildFile; productRef = 987F0CE22FE6E0DB00AE5409 /* Terminal */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		000000000000000000000120 /* SwiftTerminal.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SwiftTerminal.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -22,6 +26,7 @@
 		000000000000000130000000 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			files = (
+				987F0CE32FE6E0DB00AE5409 /* Terminal in Frameworks */,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -60,6 +65,9 @@
 				000000000000000000000010 /* SwiftTerminal */,
 			);
 			name = SwiftTerminal;
+			packageProductDependencies = (
+				987F0CE22FE6E0DB00AE5409 /* Terminal */,
+			);
 			productName = MyApp;
 			productReference = 000000000000000000000120 /* SwiftTerminal.app */;
 			productType = "com.apple.product-type.application";
@@ -88,6 +96,9 @@
 			);
 			mainGroup = 000000000000000000000001;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				987F0CE12FE6E0DB00AE5409 /* XCLocalSwiftPackageReference "../../../swift-terminal" */,
+			);
 			preferredProjectObjectVersion = 90;
 			productRefGroup = 000000000000000000000020 /* Products */;
 			projectDirPath = "";
@@ -319,6 +330,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		987F0CE12FE6E0DB00AE5409 /* XCLocalSwiftPackageReference "../../../swift-terminal" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../../../swift-terminal";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		987F0CE22FE6E0DB00AE5409 /* Terminal */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Terminal;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 000000000000000000000000 /* Project object */;
 }

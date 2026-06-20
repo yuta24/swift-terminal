@@ -1,16 +1,19 @@
 import SwiftUI
+import Terminal
 
 @main struct SwiftTerminalApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            TerminalRepresentable()
+                .ignoresSafeArea()
         }
     }
 }
 
-struct ContentView: View {
-    var body: some View {
-        Text("Hello, world!")
-            .padding()
+struct TerminalRepresentable: NSViewRepresentable {
+    func makeNSView(context: Context) -> TerminalView {
+        TerminalView(frame: .zero)
     }
+
+    func updateNSView(_ nsView: TerminalView, context: Context) {}
 }
