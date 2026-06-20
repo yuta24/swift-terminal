@@ -92,6 +92,11 @@ public class TerminalView: NSView {
     return result
   }
 
+  public func setOccluded(_ occluded: Bool) {
+    guard let surface else { return }
+    ghostty_surface_set_occlusion(surface, occluded)
+  }
+
   // MARK: - Keyboard
 
   override public func keyDown(with event: NSEvent) {

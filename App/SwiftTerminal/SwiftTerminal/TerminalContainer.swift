@@ -43,7 +43,9 @@ class TerminalContainerView: NSView {
     }
 
     for (id, view) in terminalViews {
-      view.isHidden = id != selectedID
+      let hidden = id != selectedID
+      view.isHidden = hidden
+      view.setOccluded(hidden)
     }
 
     if selectedID != currentSelectedID {
