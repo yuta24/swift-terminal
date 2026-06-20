@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+GHOSTTY_REPO="https://github.com/ghostty-org/ghostty.git"
+GHOSTTY_REF="${GHOSTTY_REF:-main}"
+OPTIMIZE="${OPTIMIZE:-ReleaseFast}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+GHOSTTY_SRC="${PROJECT_ROOT}/.build/ghostty"
+OUTPUT_DIR="${PROJECT_ROOT}/vendor"
+XCFRAMEWORK="${OUTPUT_DIR}/GhosttyKit.xcframework"
+
+usage() {
+    cat <<EOF
+Usage: $(basename "$0") [OPTIONS]
+
+Ghostty のソースから GhosttyKit.xcframework をビルドして vendor/ に配置します。
+
+Options:
+  --ref REF        Ghostty の git ref (default: main)
+  --optimize OPT   最適化レベル: Debug, ReleaseSafe, ReleaseFast (default: ReleaseFast)
+  --clean          ビルドキャッシュを削除して再ビルド
+  -h, --help       このヘルプを表示
+
+Environment:
+  GHOSTTY_REF      --ref と同等
+  OPTIMIZE         --optimize と同等
+EOF
+    exit 0
+}
+
+CLEAN=false
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --ref) GHOSTTY_REF="$2"; shift 2 ;;
+        --optimize) OPTIMIZE="$2"; shift 2 ;;
+        --clean) CLEAN=true; shift ;;
+        -h|--help) usage ;;
+        *) echo "Unknown option: $1"; usage ;;
+    esac
+done
+
+check_prerequisites() {
+    local missing=()
+    command -v zig &>/dev/null || missing+=("zig")
+    command -v git &>/dev/null || missing+=("git")
+
+    if [[ ${#missing[@]} -gt 0 ]]; then
+        echo "Error: missing required tools: ${missing[*]}"
+        exit 1
+    fi
+
+    echo "zig version: $(zig version)"
+}
+
+# macOS 26+ では Zig 0.15.x の内蔵リンカーが SDK の tbd ファイルを
+# 正しく解析できない。xcrun ラッパーで macOS 15 SDK を返すことで回避する。
+setup_sdk_workaround() {
+    local macos_major
+    macos_major=$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)
+
+    if [[ "${macos_major:-0}" -lt 26 ]]; then
+        return
+    fi
+
+    local sdk15=""
+    for candidate in \
+        /Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk \
+        /Library/Developer/CommandLineTools/SDKs/MacOSX15.sdk; do
+        if [[ -d "$candidate" ]]; then
+            sdk15="$candidate"
+            break
+        fi
+    done
+
+    if [[ -z "$sdk15" ]]; then
+        echo "Warning: macOS 26+ detected but no macOS 15 SDK found."
+        echo "  Zig 0.15.x may fail to link. Install Xcode Command Line Tools with macOS 15 SDK."
+        return
+    fi
+
+    local wrapper_dir="${GHOSTTY_SRC}/.xcrun-wrapper"
+    mkdir -p "$wrapper_dir"
+    cat > "${wrapper_dir}/xcrun" << WRAPPER
+#!/bin/bash
+if [[ "\$*" == *"--show-sdk-path"* ]]; then
+    echo "${sdk15}"
+else
+    /usr/bin/xcrun "\$@"
+fi
+WRAPPER
+    chmod +x "${wrapper_dir}/xcrun"
+
+    export PATH="${wrapper_dir}:${PATH}"
+    echo "macOS 26+ workaround: using ${sdk15}"
+}
+
+fetch_source() {
+    if [[ "$CLEAN" == true && -d "$GHOSTTY_SRC" ]]; then
+        echo "Cleaning ghostty source..."
+        rm -rf "$GHOSTTY_SRC"
+    fi
+
+    if [[ -d "${GHOSTTY_SRC}/.git" ]]; then
+        echo "Updating ghostty source (ref: ${GHOSTTY_REF})..."
+        git -C "$GHOSTTY_SRC" fetch --tags --force origin
+        git -C "$GHOSTTY_SRC" checkout "$GHOSTTY_REF"
+        git -C "$GHOSTTY_SRC" submodule update --init --recursive
+    else
+        echo "Cloning ghostty (ref: ${GHOSTTY_REF})..."
+        mkdir -p "$(dirname "$GHOSTTY_SRC")"
+        git clone --recursive "$GHOSTTY_REPO" "$GHOSTTY_SRC"
+        git -C "$GHOSTTY_SRC" checkout "$GHOSTTY_REF"
+        git -C "$GHOSTTY_SRC" submodule update --init --recursive
+    fi
+}
+
+build_xcframework() {
+    echo "Building GhosttyKit.xcframework (optimize: ${OPTIMIZE})..."
+
+    cd "$GHOSTTY_SRC"
+    zig build \
+        -Doptimize="$OPTIMIZE" \
+        -Dapp-runtime=none \
+        -Demit-xcframework=true \
+        -Demit-macos-app=false \
+        -Dxcframework-target=native
+
+    local built="${GHOSTTY_SRC}/macos/GhosttyKit.xcframework"
+    if [[ ! -d "$built" ]]; then
+        echo "Error: GhosttyKit.xcframework was not generated"
+        exit 1
+    fi
+
+    rm -rf "$XCFRAMEWORK"
+    mkdir -p "$OUTPUT_DIR"
+    cp -R "$built" "$XCFRAMEWORK"
+
+    echo ""
+    echo "GhosttyKit.xcframework installed:"
+    echo "  ${XCFRAMEWORK}"
+    find "$XCFRAMEWORK" -type f
+}
+
+main() {
+    echo "=== setup-libghostty ==="
+    echo ""
+
+    check_prerequisites
+    fetch_source
+    setup_sdk_workaround
+    build_xcframework
+
+    echo ""
+    echo "Done! import GhosttyKit for use in Swift."
+}
+
+main
