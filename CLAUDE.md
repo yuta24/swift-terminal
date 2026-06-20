@@ -1,0 +1,36 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Build Commands
+
+```bash
+# Terminal library (SPM)
+swift build
+swift test
+
+# SwiftTerminal app (Xcode) — quiet output, errors/warnings only
+./scripts/build.sh          # Debug
+./scripts/build.sh Release  # Release
+
+# Rebuild GhosttyKit.xcframework from source
+./scripts/setup-libghostty.sh
+```
+
+Do NOT use `xcodebuild` directly — its verbose output consumes excessive context. Always use `scripts/build.sh`.
+
+## Architecture
+
+This project has two build targets sharing a monorepo:
+
+- **`Terminal` (SPM library)** — `Sources/Terminal/` — Reusable AppKit-based terminal view library powered by libghostty (GhosttyKit). The primary public API is `TerminalView` (NSView subclass). This is what external consumers `import Terminal` for.
+- **`SwiftTerminal` (Xcode app)** — `App/SwiftTerminal/` — macOS application that uses the Terminal library. Built via Xcode project (`.xcodeproj`), not SPM.
+
+GhosttyKit.xcframework is a vendored binary target (built from [Ghostty](https://github.com/ghostty-org/ghostty) via Zig) that provides the terminal emulation C API (`ghostty.h`). The C types (`ghostty_app_t`, `ghostty_surface_t`, `ghostty_config_t`, etc.) are imported as Swift opaque pointers.
+
+## Language & Platform
+
+- Swift 6 (`swiftLanguageModes: [.v6]`), swift-tools-version 6.2
+- macOS 26+ only
+- AppKit for the library (NSView), SwiftUI for the app shell
+- `ApproachableConcurrency` and `MainActor` default isolation enabled
