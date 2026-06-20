@@ -8,6 +8,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # Terminal library (SPM)
 swift build
 swift test
+./scripts/test.sh                    # Run all tests
+./scripts/test.sh Performance        # Run filtered tests
 
 # SwiftTerminal app (Xcode) — quiet output, errors/warnings only
 ./scripts/build.sh          # Debug

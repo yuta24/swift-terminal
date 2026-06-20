@@ -123,6 +123,10 @@ final class SearchBarView: NSView, NSSearchFieldDelegate {
     set { searchField.stringValue = newValue }
   }
 
+  var resultLabelValue: String {
+    resultLabel.stringValue
+  }
+
   // MARK: - NSSearchFieldDelegate
 
   func controlTextDidChange(_ notification: Notification) {
