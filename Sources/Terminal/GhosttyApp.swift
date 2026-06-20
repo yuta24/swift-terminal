@@ -71,6 +71,46 @@ final class GhosttyApp: @unchecked Sendable {
         }
       }
       return true
+    case GHOSTTY_ACTION_START_SEARCH:
+      withSurfaceView(target) { view in
+        let needle: String?
+        if let cstr = action.action.start_search.needle {
+          needle = String(cString: cstr)
+        } else {
+          needle = nil
+        }
+        DispatchQueue.main.async { @Sendable in
+          view.startSearch(needle: needle)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_END_SEARCH:
+      withSurfaceView(target) { view in
+        DispatchQueue.main.async { @Sendable in
+          view.endSearch()
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_SEARCH_TOTAL:
+      withSurfaceView(target) { view in
+        let total: Int? =
+          action.action.search_total.total >= 0
+          ? Int(action.action.search_total.total) : nil
+        DispatchQueue.main.async { @Sendable in
+          view.updateSearchTotal(total)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_SEARCH_SELECTED:
+      withSurfaceView(target) { view in
+        let selected: Int? =
+          action.action.search_selected.selected >= 0
+          ? Int(action.action.search_selected.selected) : nil
+        DispatchQueue.main.async { @Sendable in
+          view.updateSearchSelected(selected)
+        }
+      }
+      return true
     case GHOSTTY_ACTION_CELL_SIZE,
          GHOSTTY_ACTION_MOUSE_SHAPE,
          GHOSTTY_ACTION_MOUSE_VISIBILITY,
