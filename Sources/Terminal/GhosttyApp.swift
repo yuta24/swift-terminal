@@ -1,5 +1,6 @@
 import AppKit
 import Dispatch
+import Foundation
 import GhosttyKit
 
 /// libghostty のアプリケーションインスタンスを管理するシングルトン。
@@ -14,6 +15,8 @@ final class GhosttyApp: @unchecked Sendable {
   let app: ghostty_app_t?
 
   private init() {
+    Self.setupResourcesDir()
+
     guard ghostty_init(0, nil) == 0 else {
       app = nil
       return
@@ -141,6 +144,19 @@ final class GhosttyApp: @unchecked Sendable {
           let surface = target.target.surface,
           let ud = ghostty_surface_userdata(surface) else { return }
     body(Unmanaged<TerminalView>.fromOpaque(ud).takeUnretainedValue())
+  }
+
+  /// SPM バンドル内の ghostty リソースパスを `GHOSTTY_RESOURCES_DIR` に設定する。
+  ///
+  /// libghostty は `GHOSTTY_RESOURCES_DIR` から shell integration を、
+  /// その親ディレクトリから terminfo を検索する。
+  private static func setupResourcesDir() {
+    guard ProcessInfo.processInfo.environment["GHOSTTY_RESOURCES_DIR"] == nil,
+          let bundlePath = Bundle.module.resourcePath
+    else { return }
+    let ghosttyDir = (bundlePath as NSString)
+      .appendingPathComponent("ghostty-resources/ghostty")
+    setenv("GHOSTTY_RESOURCES_DIR", ghosttyDir, 1)
   }
 
   deinit {

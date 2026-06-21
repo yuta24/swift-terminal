@@ -138,10 +138,23 @@ build_xcframework() {
     mkdir -p "$OUTPUT_DIR"
     cp -R "$built" "$XCFRAMEWORK"
 
+    local zig_out_share="${GHOSTTY_SRC}/zig-out/share"
+    local res_dir="${PROJECT_ROOT}/Sources/Terminal/Resources/ghostty-resources"
+
+    rm -rf "$res_dir"
+    mkdir -p "${res_dir}/terminfo"
+    cp -R "${zig_out_share}/terminfo/78" "${res_dir}/terminfo/"
+
+    mkdir -p "${res_dir}/ghostty/shell-integration"
+    cp -R "${zig_out_share}/ghostty/shell-integration/"* "${res_dir}/ghostty/shell-integration/"
+
     echo ""
     echo "GhosttyKit.xcframework installed:"
     echo "  ${XCFRAMEWORK}"
-    find "$XCFRAMEWORK" -type f
+    echo ""
+    echo "Ghostty resources installed:"
+    echo "  ${res_dir}/"
+    find "$res_dir" -type f
 }
 
 main() {

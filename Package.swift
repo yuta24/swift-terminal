@@ -21,6 +21,9 @@ let package = Package(
     .target(
       name: "Terminal",
       dependencies: ["GhosttyKit"],
+      resources: [
+        .copy("Resources/ghostty-resources")
+      ],
       swiftSettings: [
         .enableUpcomingFeature("ApproachableConcurrency")
       ],
