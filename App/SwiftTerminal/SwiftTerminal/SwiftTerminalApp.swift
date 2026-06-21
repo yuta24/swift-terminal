@@ -3,25 +3,46 @@ import Terminal
 
 @main struct SwiftTerminalApp: App {
   @State
-  private var manager = TerminalManager()
+  private var coordinator = AppCoordinator()
+
+  @FocusedValue(\.windowModel)
+  private var focusedWindowModel: WindowModel?
+
+  @Environment(\.openWindow) private var openWindow
 
   var body: some Scene {
-    WindowGroup {
-      NavigationSplitView {
-        SidebarView(manager: manager)
-      } detail: {
-        TerminalContainerRepresentable(manager: manager)
+    WindowGroup(id: "terminal", for: UUID.self) { $windowID in
+      if let windowID, let model = coordinator.windowModel(for: windowID) {
+        TerminalWindowView(model: model)
+          .environment(coordinator)
       }
+    } defaultValue: {
+      coordinator.createWindow().id
     }
     .commands {
-      CommandGroup(after: .newItem) {
-        Button("New Tab") { manager.addSession() }
-          .keyboardShortcut("t", modifiers: .command)
+      CommandGroup(replacing: .newItem) {
+        Button("New Window") {
+          let model = coordinator.createWindow()
+          openWindow(id: "terminal", value: model.id)
+        }
+        .keyboardShortcut("n", modifiers: .command)
+
+        Button("New Tab") {
+          focusedWindowModel?.addSession()
+        }
+        .keyboardShortcut("t", modifiers: .command)
+
         Divider()
-        Button("Show Next Tab") { manager.selectNext() }
-          .keyboardShortcut("]", modifiers: [.command, .shift])
-        Button("Show Previous Tab") { manager.selectPrevious() }
-          .keyboardShortcut("[", modifiers: [.command, .shift])
+
+        Button("Show Next Tab") {
+          focusedWindowModel?.selectNext()
+        }
+        .keyboardShortcut("]", modifiers: [.command, .shift])
+
+        Button("Show Previous Tab") {
+          focusedWindowModel?.selectPrevious()
+        }
+        .keyboardShortcut("[", modifiers: [.command, .shift])
       }
       CommandGroup(after: .textEditing) {
         Divider()

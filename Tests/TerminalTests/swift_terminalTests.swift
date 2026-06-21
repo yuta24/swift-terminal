@@ -33,7 +33,7 @@ struct TranslateKeyCodeTests {
     (UInt16(0x26), GHOSTTY_KEY_J),
     (UInt16(0x28), GHOSTTY_KEY_K),
     (UInt16(0x2D), GHOSTTY_KEY_N),
-    (UInt16(0x2E), GHOSTTY_KEY_M),
+    (UInt16(0x2E), GHOSTTY_KEY_M)
   ])
   func letters(keyCode: UInt16, expected: ghostty_input_key_e) {
     #expect(translateKeyCode(keyCode) == expected)
@@ -289,7 +289,7 @@ struct PerformanceTests {
     let keyCodes: [UInt16] = [
       0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
       0x12, 0x13, 0x14, 0x24, 0x30, 0x31, 0x33, 0x35,
-      0x7A, 0x78, 0x63, 0x7B, 0x7C, 0x7D, 0x7E, 0xFF,
+      0x7A, 0x78, 0x63, 0x7B, 0x7C, 0x7D, 0x7E, 0xFF
     ]
     let iterations = 100_000
     let clock = ContinuousClock()
@@ -315,7 +315,7 @@ struct PerformanceTests {
       .command,
       [.shift, .command],
       [.control, .option, .shift],
-      [.shift, .control, .option, .command, .capsLock],
+      [.shift, .control, .option, .command, .capsLock]
     ]
     let iterations = 100_000
     let clock = ContinuousClock()

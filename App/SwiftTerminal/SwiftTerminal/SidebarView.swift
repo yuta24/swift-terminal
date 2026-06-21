@@ -1,22 +1,27 @@
 import SwiftUI
 
 struct SidebarView: View {
-  let manager: TerminalManager
+  @Environment(AppCoordinator.self) private var coordinator
+  let model: WindowModel
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       ScrollView(.horizontal, showsIndicators: false) {
         VStack(spacing: 2) {
-          ForEach(manager.sessions) { session in
+          ForEach(model.sessions) { session in
             TabItemView(
               title: session.title,
-              isSelected: manager.selectedSessionID == session.id,
-              canClose: manager.sessions.count > 1,
-              onSelect: { manager.selectSession(session.id) },
-              onClose: { manager.closeSession(session.id) }
+              isSelected: model.selectedSessionID == session.id,
+              canClose: true,
+              onSelect: { model.selectSession(session.id) },
+              onClose: { model.closeSession(session.id) }
             )
+            .draggable(session.id.uuidString)
+            .dropDestination(for: String.self) { items, _ in
+              handleDrop(items: items, targetSessionID: session.id)
+            }
           }
-          Button(action: { manager.addSession() }) {
+          Button(action: { model.addSession() }) {
             Image(systemName: "plus")
               .frame(width: 24, height: 24)
           }
@@ -28,6 +33,27 @@ struct SidebarView: View {
       Divider()
       Spacer()
     }
+  }
+
+  private func handleDrop(items: [String], targetSessionID: UUID) -> Bool {
+    guard let uuidString = items.first,
+          let draggedSessionID = UUID(uuidString: uuidString),
+          draggedSessionID != targetSessionID
+    else { return false }
+
+    let targetIndex = model.sessions.firstIndex(where: { $0.id == targetSessionID })
+      ?? model.sessions.count
+
+    guard let sourceModel = coordinator.windowModel(containingSession: draggedSessionID)
+    else { return false }
+
+    coordinator.transferSession(
+      draggedSessionID,
+      from: sourceModel.id,
+      to: model.id,
+      at: targetIndex
+    )
+    return true
   }
 }
 

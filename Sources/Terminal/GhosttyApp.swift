@@ -66,18 +66,17 @@ final class GhosttyApp: @unchecked Sendable {
         if let cstr = action.action.set_title.title {
           let title = String(cString: cstr)
           DispatchQueue.main.async { @Sendable in
-            view.window?.title = title
+            view.onTitleChange?(title)
           }
         }
       }
       return true
     case GHOSTTY_ACTION_START_SEARCH:
       withSurfaceView(target) { view in
-        let needle: String?
-        if let cstr = action.action.start_search.needle {
-          needle = String(cString: cstr)
+        let needle: String? = if let cstr = action.action.start_search.needle {
+          String(cString: cstr)
         } else {
-          needle = nil
+          nil
         }
         DispatchQueue.main.async { @Sendable in
           view.startSearch(needle: needle)
@@ -95,7 +94,7 @@ final class GhosttyApp: @unchecked Sendable {
       withSurfaceView(target) { view in
         let total: Int? =
           action.action.search_total.total >= 0
-          ? Int(action.action.search_total.total) : nil
+            ? Int(action.action.search_total.total) : nil
         DispatchQueue.main.async { @Sendable in
           view.updateSearchTotal(total)
         }
@@ -105,7 +104,7 @@ final class GhosttyApp: @unchecked Sendable {
       withSurfaceView(target) { view in
         let selected: Int? =
           action.action.search_selected.selected >= 0
-          ? Int(action.action.search_selected.selected) : nil
+            ? Int(action.action.search_selected.selected) : nil
         DispatchQueue.main.async { @Sendable in
           view.updateSearchSelected(selected)
         }

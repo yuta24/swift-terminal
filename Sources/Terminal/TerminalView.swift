@@ -5,6 +5,7 @@ import QuartzCore
 public class TerminalView: NSView {
   private nonisolated(unsafe) var surface: ghostty_surface_t?
   public nonisolated(unsafe) var onClose: (() -> Void)?
+  public nonisolated(unsafe) var onTitleChange: ((String) -> Void)?
 
   private var searchBar: SearchBarView?
   private var searchTotal: Int?
@@ -271,14 +272,16 @@ public class TerminalView: NSView {
     guard let surface, searchBar != nil else { return }
     let action = "navigate_search:next"
     ghostty_surface_binding_action(
-      surface, action, UInt(action.lengthOfBytes(using: .utf8)))
+      surface, action, UInt(action.lengthOfBytes(using: .utf8))
+    )
   }
 
   @objc public func findPrevious(_ sender: Any?) {
     guard let surface, searchBar != nil else { return }
     let action = "navigate_search:previous"
     ghostty_surface_binding_action(
-      surface, action, UInt(action.lengthOfBytes(using: .utf8)))
+      surface, action, UInt(action.lengthOfBytes(using: .utf8))
+    )
   }
 
   func startSearch(needle: String?) {
@@ -318,7 +321,7 @@ public class TerminalView: NSView {
     addSubview(bar)
     NSLayoutConstraint.activate([
       bar.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-      bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+      bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8)
     ])
     searchBar = bar
     if let needle, !needle.isEmpty {
@@ -339,14 +342,16 @@ public class TerminalView: NSView {
     guard let surface else { return }
     let action = "search:\(query)"
     ghostty_surface_binding_action(
-      surface, action, UInt(action.lengthOfBytes(using: .utf8)))
+      surface, action, UInt(action.lengthOfBytes(using: .utf8))
+    )
   }
 
   private func sendEndSearch() {
     guard let surface else { return }
     let action = "end_search"
     ghostty_surface_binding_action(
-      surface, action, UInt(action.lengthOfBytes(using: .utf8)))
+      surface, action, UInt(action.lengthOfBytes(using: .utf8))
+    )
   }
 }
 

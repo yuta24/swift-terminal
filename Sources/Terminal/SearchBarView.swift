@@ -35,18 +35,22 @@ final class SearchBarView: NSView, NSSearchFieldDelegate {
     let l = NSTextField(labelWithString: "")
     l.translatesAutoresizingMaskIntoConstraints = false
     l.font = .monospacedDigitSystemFont(
-      ofSize: NSFont.smallSystemFontSize, weight: .regular)
+      ofSize: NSFont.smallSystemFontSize, weight: .regular
+    )
     l.textColor = .secondaryLabelColor
     l.setContentHuggingPriority(.required, for: .horizontal)
     return l
   }()
 
   private lazy var prevButton: NSButton = makeButton(
-    symbolName: "chevron.up", action: #selector(navigatePrevious))
+    symbolName: "chevron.up", action: #selector(navigatePrevious)
+  )
   private lazy var nextButton: NSButton = makeButton(
-    symbolName: "chevron.down", action: #selector(navigateNext))
+    symbolName: "chevron.down", action: #selector(navigateNext)
+  )
   private lazy var closeButton: NSButton = makeButton(
-    symbolName: "xmark", action: #selector(closeSearch))
+    symbolName: "xmark", action: #selector(closeSearch)
+  )
 
   private var debounceWorkItem: DispatchWorkItem?
 
@@ -68,13 +72,13 @@ final class SearchBarView: NSView, NSSearchFieldDelegate {
       effectView.topAnchor.constraint(equalTo: topAnchor),
       effectView.bottomAnchor.constraint(equalTo: bottomAnchor),
       effectView.leadingAnchor.constraint(equalTo: leadingAnchor),
-      effectView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      effectView.trailingAnchor.constraint(equalTo: trailingAnchor)
     ])
 
     searchField.delegate = self
 
     let stack = NSStackView(views: [
-      searchField, resultLabel, prevButton, nextButton, closeButton,
+      searchField, resultLabel, prevButton, nextButton, closeButton
     ])
     stack.translatesAutoresizingMaskIntoConstraints = false
     stack.spacing = 4
@@ -86,7 +90,7 @@ final class SearchBarView: NSView, NSSearchFieldDelegate {
       stack.bottomAnchor.constraint(equalTo: effectView.bottomAnchor),
       stack.leadingAnchor.constraint(equalTo: effectView.leadingAnchor),
       stack.trailingAnchor.constraint(equalTo: effectView.trailingAnchor),
-      searchField.widthAnchor.constraint(equalToConstant: 180),
+      searchField.widthAnchor.constraint(equalToConstant: 180)
     ])
   }
 
@@ -94,7 +98,8 @@ final class SearchBarView: NSView, NSSearchFieldDelegate {
     let button = NSButton(
       image: NSImage(
         systemSymbolName: symbolName,
-        accessibilityDescription: nil)!,
+        accessibilityDescription: nil
+      )!,
       target: self,
       action: action
     )
@@ -137,11 +142,12 @@ final class SearchBarView: NSView, NSSearchFieldDelegate {
     } else {
       let workItem = DispatchWorkItem { [weak self] in
         guard let self else { return }
-        self.delegate?.searchBar(self, didChangeQuery: query)
+        delegate?.searchBar(self, didChangeQuery: query)
       }
       debounceWorkItem = workItem
       DispatchQueue.main.asyncAfter(
-        deadline: .now() + .milliseconds(300), execute: workItem)
+        deadline: .now() + .milliseconds(300), execute: workItem
+      )
     }
   }
 
