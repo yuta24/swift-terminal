@@ -193,7 +193,15 @@ function __ghostty_precmd() {
   # command like cd /test && cat. PS0 is evaluated before cd is run.
   if [[ "$_ghostty_last_reported_cwd" != "$PWD" ]]; then
     _ghostty_last_reported_cwd="$PWD"
-    builtin printf "\e]7;kitty-shell-cwd://%s%s\a" "$HOSTNAME" "$PWD"
+    local url_path="" i c
+    for (( i = 0; i < ${#PWD}; i++ )); do
+      c="${PWD:i:1}"
+      case "$c" in
+        [/A-Za-z0-9._~:-]) url_path+="$c" ;;
+        *) builtin printf -v c '%%%02X' "'$c"; url_path+="$c" ;;
+      esac
+    done
+    builtin printf "\e]7;file://%s%s\a" "$HOSTNAME" "$url_path"
   fi
 
   _ghostty_executing=0

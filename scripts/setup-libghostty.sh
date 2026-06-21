@@ -117,6 +117,22 @@ fetch_source() {
     fi
 }
 
+# Patch shell integration to percent-encode PWD in OSC 7.
+# libghostty's std.Uri.parse rejects non-ASCII characters in raw
+# kitty-shell-cwd:// paths before the raw_path option takes effect.
+patch_shell_integration() {
+    local res_dir="$1"
+    local patch_dir="${SCRIPT_DIR}/patches"
+
+    if [[ -d "$patch_dir" ]]; then
+        for p in "$patch_dir"/shell-integration-*.patch; do
+            [[ -f "$p" ]] || continue
+            echo "Applying patch: $(basename "$p")"
+            patch -d "$res_dir" -p1 < "$p" || echo "  Warning: patch failed (may already be applied)"
+        done
+    fi
+}
+
 build_xcframework() {
     echo "Building GhosttyKit.xcframework (optimize: ${OPTIMIZE})..."
 
@@ -147,6 +163,8 @@ build_xcframework() {
 
     mkdir -p "${res_dir}/ghostty/shell-integration"
     cp -R "${zig_out_share}/ghostty/shell-integration/"* "${res_dir}/ghostty/shell-integration/"
+
+    patch_shell_integration "$res_dir"
 
     echo ""
     echo "GhosttyKit.xcframework installed:"

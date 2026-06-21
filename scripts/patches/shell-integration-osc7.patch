@@ -1,0 +1,50 @@
+Use file:// with percent-encoding for OSC 7 instead of kitty-shell-cwd://
+
+libghostty's std.Uri.parse rejects non-ASCII characters (e.g. CJK path
+components) in kitty-shell-cwd:// URLs because validation runs before
+the raw_path option takes effect.
+
+--- a/ghostty/shell-integration/zsh/ghostty-integration
++++ b/ghostty/shell-integration/zsh/ghostty-integration
+@@ -230,9 +230,19 @@
+         (( _ghostty_state = 1 ))
+     }
+
+-    # Enable reporting current working dir to terminal. Ghostty supports
+-    # the kitty-shell-cwd format.
+-    _ghostty_report_pwd() { builtin print -nu $_ghostty_fd '\e]7;kitty-shell-cwd://'"$HOST""$PWD"'\a'; }
++    # Enable reporting current working dir to terminal via OSC 7.
++    _ghostty_report_pwd() {
++        builtin emulate -L zsh
++        local url_path="" i c
++        for (( i = 1; i <= ${#PWD}; i++ )); do
++            c="${PWD[i]}"
++            case "$c" in
++                [/A-Za-z0-9._~:-]) url_path+="$c" ;;
++                *) url_path+="$(builtin printf '%%%02X' "'$c")" ;;
++            esac
++        done
++        builtin print -nu $_ghostty_fd "\e]7;file://${HOST}${url_path}\a"
++    }
+     chpwd_functions=(${chpwd_functions[@]} "_ghostty_report_pwd")
+     # An executed program could change cwd and report the changed cwd, so also report cwd at each new prompt
+     # as in this case chpwd_functions is insufficient. chpwd_functions is still needed for things like: cd x && something
+--- a/ghostty/shell-integration/bash/ghostty.bash
++++ b/ghostty/shell-integration/bash/ghostty.bash
+@@ -193,7 +193,15 @@
+   # command like cd /test && cat. PS0 is evaluated before cd is run.
+   if [[ "$_ghostty_last_reported_cwd" != "$PWD" ]]; then
+     _ghostty_last_reported_cwd="$PWD"
+-    builtin printf "\e]7;kitty-shell-cwd://%s%s\a" "$HOSTNAME" "$PWD"
++    local url_path="" i c
++    for (( i = 0; i < ${#PWD}; i++ )); do
++      c="${PWD:i:1}"
++      case "$c" in
++        [/A-Za-z0-9._~:-]) url_path+="$c" ;;
++        *) builtin printf -v c '%%%02X' "'$c"; url_path+="$c" ;;
++      esac
++    done
++    builtin printf "\e]7;file://%s%s\a" "$HOSTNAME" "$url_path"
+   fi
+
+   _ghostty_executing=0
