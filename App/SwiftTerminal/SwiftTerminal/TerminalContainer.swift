@@ -13,11 +13,11 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
 
   func makeNSView(context: Context) -> TerminalContainerView {
     let container = TerminalContainerView()
-    container.onSessionClose = { [model] id in
-      model.closeSession(id)
+    container.onSessionClose = { [weak model] id in
+      model?.closeSession(id)
     }
-    container.onTitleUpdate = { [model] title, sessionID in
-      model.updateTitle(title, for: sessionID)
+    container.onTitleUpdate = { [weak model] title, sessionID in
+      model?.updateTitle(title, for: sessionID)
     }
     coordinator.registerContainer(container, for: model.id)
     return container

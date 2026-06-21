@@ -25,7 +25,13 @@ final class AppCoordinator {
   /// - Parameter id: 除去するウィンドウの ID。
   func removeWindow(_ id: UUID) {
     containers.removeValue(forKey: id)
-    windowModels.removeValue(forKey: id)
+    guard let model = windowModels.removeValue(forKey: id) else { return }
+    let sessionIDs = Set(model.sessions.map(\.id))
+    for sessionID in sessionIDs {
+      if let view = pendingTransfers.removeValue(forKey: sessionID) {
+        view.teardown()
+      }
+    }
   }
 
   /// 指定された ID のウィンドウモデルを返す。

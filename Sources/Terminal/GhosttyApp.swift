@@ -54,7 +54,9 @@ final class GhosttyApp: @unchecked Sendable {
     runtime.close_surface_cb = { ud, _ in
       guard let ud else { return }
       let view = Unmanaged<TerminalView>.fromOpaque(ud).takeUnretainedValue()
-      view.onClose?()
+      DispatchQueue.main.async { @Sendable in
+        view.onClose?()
+      }
     }
 
     app = ghostty_app_new(&runtime, config)

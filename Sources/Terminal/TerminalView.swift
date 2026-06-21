@@ -12,6 +12,8 @@ import QuartzCore
 public class TerminalView: NSView { // swiftlint:disable:this type_body_length
   /// libghostty のサーフェスハンドル。
   nonisolated(unsafe) private var surface: ghostty_surface_t?
+  /// surface アクセスを保護するロック（render と teardown の競合を防ぐ）。
+  private let surfaceLock = NSLock()
   /// サーフェスが閉じられたときに呼ばれるコールバック。
   nonisolated(unsafe) public var onClose: (() -> Void)?
   /// ターミナルのタイトルが変更されたときに呼ばれるコールバック。
@@ -51,9 +53,14 @@ public class TerminalView: NSView { // swiftlint:disable:this type_body_length
     searchBar?.removeFromSuperview()
     searchBar = nil
 
-    guard let surface else { return }
-    ghostty_surface_free(surface)
+    surfaceLock.lock()
+    guard let surface else {
+      surfaceLock.unlock()
+      return
+    }
     self.surface = nil
+    surfaceLock.unlock()
+    ghostty_surface_free(surface)
     Unmanaged.passUnretained(self).release()
   }
 
@@ -227,7 +234,12 @@ public class TerminalView: NSView { // swiftlint:disable:this type_body_length
 
   /// libghostty のサーフェスを描画する。レンダーコールバックから呼び出される。
   nonisolated func render() {
-    guard let surface else { return }
+    surfaceLock.lock()
+    guard let surface else {
+      surfaceLock.unlock()
+      return
+    }
+    surfaceLock.unlock()
     ghostty_surface_draw(surface)
   }
 

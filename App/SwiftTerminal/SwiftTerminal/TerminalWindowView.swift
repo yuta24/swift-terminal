@@ -20,7 +20,6 @@ struct TerminalWindowView: View {
     .focusedSceneValue(\.windowModel, model)
     .onChange(of: model.isEmpty) { _, isEmpty in
       if isEmpty {
-        coordinator.removeWindow(model.id)
         dismiss()
       }
     }
