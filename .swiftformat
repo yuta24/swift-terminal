@@ -17,4 +17,6 @@
 --extensionacl on-declarations
 --header ignore
 
+--modifier-order nonisolated,override,private,public,internal,fileprivate,open,static,final,class,lazy,required,convenience,optional,dynamic,weak,unowned
+--disable wrapMultilineStatementBraces
 --exclude .build,Frameworks,GhosttyKit.xcframework

@@ -9,13 +9,13 @@ import QuartzCore
 /// ターミナル内検索バー機能も内蔵している。
 ///
 /// ビューの破棄前に必ず ``teardown()`` を呼び出すこと。
-public class TerminalView: NSView {
+public class TerminalView: NSView { // swiftlint:disable:this type_body_length
   /// libghostty のサーフェスハンドル。
-  private nonisolated(unsafe) var surface: ghostty_surface_t?
+  nonisolated(unsafe) private var surface: ghostty_surface_t?
   /// サーフェスが閉じられたときに呼ばれるコールバック。
-  public nonisolated(unsafe) var onClose: (() -> Void)?
+  nonisolated(unsafe) public var onClose: (() -> Void)?
   /// ターミナルのタイトルが変更されたときに呼ばれるコールバック。
-  public nonisolated(unsafe) var onTitleChange: ((String) -> Void)?
+  nonisolated(unsafe) public var onTitleChange: ((String) -> Void)?
 
   private var searchBar: SearchBarView?
   private var searchTotal: Int?

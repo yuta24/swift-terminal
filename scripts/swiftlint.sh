@@ -13,4 +13,5 @@ if ! command -v swiftlint &>/dev/null; then
   exit 0
 fi
 
-swiftlint lint --strict --quiet --force-exclude "$PROJECT_ROOT"
+cd "$PROJECT_ROOT"
+swiftlint lint --strict --quiet --force-exclude .

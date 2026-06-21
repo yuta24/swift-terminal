@@ -269,7 +269,7 @@ struct SearchBarResultsTests {
   func noResults() {
     let bar = SearchBarView()
     bar.updateResults(total: nil, selected: nil)
-    #expect(bar.resultLabelValue == "")
+    #expect(bar.resultLabelValue.isEmpty)
   }
 
   @Test("Selected index is 0-based, displayed as 1-based")

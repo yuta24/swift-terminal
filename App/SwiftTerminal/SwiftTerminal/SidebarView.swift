@@ -26,10 +26,13 @@ struct SidebarView: View {
               handleDrop(items: items, targetSessionID: session.id)
             }
           }
-          Button(action: { model.addSession() }) {
-            Image(systemName: "plus")
-              .frame(width: 24, height: 24)
-          }
+          Button(
+            action: { model.addSession() },
+            label: {
+              Image(systemName: "plus")
+                .frame(width: 24, height: 24)
+            }
+          )
           .buttonStyle(.plain)
         }
         .padding(.horizontal, 8)

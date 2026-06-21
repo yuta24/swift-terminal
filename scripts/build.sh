@@ -7,14 +7,16 @@ PROJECT="${PROJECT_ROOT}/App/SwiftTerminal/SwiftTerminal.xcodeproj"
 SCHEME="SwiftTerminal"
 CONFIGURATION="${1:-Debug}"
 
+set +eo pipefail
 xcodebuild \
     -project "$PROJECT" \
     -scheme "$SCHEME" \
     -configuration "$CONFIGURATION" \
     build \
     -quiet 2>&1 | grep -E "^(Build |error:|warning:|$)" || true
-
 EXIT_CODE=${PIPESTATUS[0]}
+set -eo pipefail
+
 if [[ $EXIT_CODE -eq 0 ]]; then
     echo "Build succeeded (${CONFIGURATION})"
 else

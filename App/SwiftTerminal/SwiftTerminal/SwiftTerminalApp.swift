@@ -16,7 +16,7 @@ import Terminal
 
   var body: some Scene {
     WindowGroup(id: "terminal", for: UUID.self) { $windowID in
-      if let windowID, let model = coordinator.windowModel(for: windowID) {
+      if let model = coordinator.windowModel(for: windowID) {
         TerminalWindowView(model: model)
           .environment(coordinator)
       }
@@ -52,17 +52,20 @@ import Terminal
         Divider()
         Button("Find...") {
           NSApp.sendAction(
-            #selector(TerminalView.showSearchBar(_:)), to: nil, from: nil)
+            #selector(TerminalView.showSearchBar(_:)), to: nil, from: nil
+          )
         }
         .keyboardShortcut("f", modifiers: .command)
         Button("Find Next") {
           NSApp.sendAction(
-            #selector(TerminalView.findNext(_:)), to: nil, from: nil)
+            #selector(TerminalView.findNext(_:)), to: nil, from: nil
+          )
         }
         .keyboardShortcut("g", modifiers: .command)
         Button("Find Previous") {
           NSApp.sendAction(
-            #selector(TerminalView.findPrevious(_:)), to: nil, from: nil)
+            #selector(TerminalView.findPrevious(_:)), to: nil, from: nil
+          )
         }
         .keyboardShortcut("g", modifiers: [.command, .shift])
       }

@@ -30,11 +30,11 @@ final class GhosttyApp: @unchecked Sendable {
     var runtime = ghostty_runtime_config_s()
     runtime.wakeup_cb = { _ in
       DispatchQueue.main.async { @Sendable in
-        GhosttyApp.shared.tick()
+        GhosttyApp.shared.tick() // swiftlint:disable:this prefer_self_in_static_references
       }
     }
     runtime.action_cb = { _, target, action in
-      GhosttyApp.handleAction(target, action)
+      GhosttyApp.handleAction(target, action) // swiftlint:disable:this prefer_self_in_static_references
     }
     runtime.read_clipboard_cb = { _, _, _ in false }
     runtime.confirm_read_clipboard_cb = { _, _, _, _ in }
@@ -65,7 +65,10 @@ final class GhosttyApp: @unchecked Sendable {
 
   /// libghostty から受信したアクションをディスパッチする。
   /// - Returns: アクションが処理された場合は `true`。
-  private static func handleAction(_ target: ghostty_target_s, _ action: ghostty_action_s) -> Bool {
+  private static func handleAction( // swiftlint:disable:this function_body_length
+    _ target: ghostty_target_s,
+    _ action: ghostty_action_s
+  ) -> Bool {
     switch action.tag {
     case GHOSTTY_ACTION_RENDER:
       withSurfaceView(target) { $0.render() }

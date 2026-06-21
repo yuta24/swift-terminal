@@ -4,8 +4,7 @@ import GhosttyKit
 /// macOS のハードウェアキーコードを libghostty のキー列挙値に変換する。
 /// - Parameter keyCode: `NSEvent.keyCode` の値。
 /// - Returns: 対応する `ghostty_input_key_e`。不明なキーの場合は `GHOSTTY_KEY_UNIDENTIFIED`。
-// swiftlint:disable:next function_body_length
-func translateKeyCode(_ keyCode: UInt16) -> ghostty_input_key_e {
+func translateKeyCode(_ keyCode: UInt16) -> ghostty_input_key_e { // swiftlint:disable:this function_body_length
   switch keyCode {
   // Letters
   case 0x00: GHOSTTY_KEY_A
