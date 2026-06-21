@@ -1,13 +1,23 @@
 import AppKit
 
+/// 検索バーのイベントを受け取るデリゲートプロトコル。
 protocol SearchBarDelegate: AnyObject {
+  /// 検索クエリが変更されたときに呼ばれる。
   func searchBar(_ searchBar: SearchBarView, didChangeQuery query: String)
+  /// 「次を検索」がリクエストされたときに呼ばれる。
   func searchBarDidNavigateNext(_ searchBar: SearchBarView)
+  /// 「前を検索」がリクエストされたときに呼ばれる。
   func searchBarDidNavigatePrevious(_ searchBar: SearchBarView)
+  /// 検索バーの閉じるがリクエストされたときに呼ばれる。
   func searchBarDidClose(_ searchBar: SearchBarView)
 }
 
+/// ターミナル内検索用の検索バー UI。
+///
+/// 検索フィールド・前後ナビゲーションボタン・結果ラベル・閉じるボタンを
+/// `NSVisualEffectView` 上に配置する。短い入力にはデバウンスを適用する。
 final class SearchBarView: NSView, NSSearchFieldDelegate {
+  /// 検索イベントを受け取るデリゲート。
   weak var delegate: SearchBarDelegate?
 
   private let effectView: NSVisualEffectView = {
@@ -109,10 +119,15 @@ final class SearchBarView: NSView, NSSearchFieldDelegate {
     return button
   }
 
+  /// 検索フィールドにキーボードフォーカスを設定する。
   func focusSearchField() {
     window?.makeFirstResponder(searchField)
   }
 
+  /// 検索結果の件数表示を更新する。
+  /// - Parameters:
+  ///   - total: 検索結果の合計件数。`nil` の場合はラベルをクリアする。
+  ///   - selected: 現在選択されている結果のインデックス（0始まり）。
   func updateResults(total: Int?, selected: Int?) {
     if let selected, let total {
       resultLabel.stringValue = "\(selected + 1)/\(total)"
@@ -123,11 +138,13 @@ final class SearchBarView: NSView, NSSearchFieldDelegate {
     }
   }
 
+  /// 検索フィールドの現在のテキスト。
   var needle: String {
     get { searchField.stringValue }
     set { searchField.stringValue = newValue }
   }
 
+  /// 結果ラベルに表示されている文字列。
   var resultLabelValue: String {
     resultLabel.stringValue
   }

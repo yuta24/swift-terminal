@@ -2,9 +2,15 @@ import AppKit
 import Dispatch
 import GhosttyKit
 
+/// libghostty のアプリケーションインスタンスを管理するシングルトン。
+///
+/// ランタイムコールバック（描画・クリップボード・サーフェス終了など）を設定し、
+/// ``TerminalView`` と libghostty 間のイベントブリッジとして機能する。
 final class GhosttyApp: @unchecked Sendable {
+  /// 共有シングルトンインスタンス。
   static let shared = GhosttyApp()
 
+  /// libghostty のアプリケーションハンドル。初期化に失敗した場合は `nil`。
   let app: ghostty_app_t?
 
   private init() {
@@ -51,11 +57,14 @@ final class GhosttyApp: @unchecked Sendable {
     app = ghostty_app_new(&runtime, config)
   }
 
+  /// libghostty のメインループを1フレーム分進める。
   func tick() {
     guard let app else { return }
     ghostty_app_tick(app)
   }
 
+  /// libghostty から受信したアクションをディスパッチする。
+  /// - Returns: アクションが処理された場合は `true`。
   private static func handleAction(_ target: ghostty_target_s, _ action: ghostty_action_s) -> Bool {
     switch action.tag {
     case GHOSTTY_ACTION_RENDER:
@@ -123,6 +132,7 @@ final class GhosttyApp: @unchecked Sendable {
     }
   }
 
+  /// ターゲットからサーフェスに紐づく ``TerminalView`` を取得し、クロージャに渡す。
   private static func withSurfaceView(_ target: ghostty_target_s, _ body: (TerminalView) -> Void) {
     guard target.tag == GHOSTTY_TARGET_SURFACE,
           let surface = target.target.surface,

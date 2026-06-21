@@ -2,9 +2,19 @@ import AppKit
 import GhosttyKit
 import QuartzCore
 
+/// libghostty ベースのターミナルエミュレータビュー。
+///
+/// `CAMetalLayer` をバッキングレイヤーとして使用し、libghostty のサーフェスに
+/// キーボード・マウス・ライフサイクルイベントを転送する。
+/// ターミナル内検索バー機能も内蔵している。
+///
+/// ビューの破棄前に必ず ``teardown()`` を呼び出すこと。
 public class TerminalView: NSView {
+  /// libghostty のサーフェスハンドル。
   private nonisolated(unsafe) var surface: ghostty_surface_t?
+  /// サーフェスが閉じられたときに呼ばれるコールバック。
   public nonisolated(unsafe) var onClose: (() -> Void)?
+  /// ターミナルのタイトルが変更されたときに呼ばれるコールバック。
   public nonisolated(unsafe) var onTitleChange: ((String) -> Void)?
 
   private var searchBar: SearchBarView?
@@ -34,6 +44,9 @@ public class TerminalView: NSView {
     assert(surface == nil, "teardown() must be called before deallocation")
   }
 
+  /// サーフェスを解放し、検索バーを除去する。
+  ///
+  /// `deinit` 前に必ず呼び出すこと。呼び出さない場合はアサーションが発生する。
   public func teardown() {
     searchBar?.removeFromSuperview()
     searchBar = nil
@@ -93,6 +106,8 @@ public class TerminalView: NSView {
     return result
   }
 
+  /// サーフェスのオクルージョン状態を libghostty に通知する。
+  /// - Parameter occluded: ビューが遮蔽されている場合は `true`。
   public func setOccluded(_ occluded: Bool) {
     guard let surface else { return }
     ghostty_surface_set_occlusion(surface, occluded)
@@ -209,6 +224,7 @@ public class TerminalView: NSView {
 
   // MARK: - Rendering
 
+  /// libghostty のサーフェスを描画する。レンダーコールバックから呼び出される。
   nonisolated func render() {
     guard let surface else { return }
     ghostty_surface_draw(surface)
@@ -216,6 +232,7 @@ public class TerminalView: NSView {
 
   // MARK: - Private
 
+  /// libghostty のサーフェスを生成し、Metal レイヤーに紐づける。
   private func createSurface() {
     guard let app = GhosttyApp.shared.app, let window else { return }
     guard bounds.width > 0, bounds.height > 0 else { return }
@@ -238,6 +255,7 @@ public class TerminalView: NSView {
     }
   }
 
+  /// マウスボタンイベントをサーフェスに転送する。
   private func handleMouseButton(
     _ event: NSEvent,
     state: ghostty_input_mouse_state_e,
@@ -249,6 +267,7 @@ public class TerminalView: NSView {
     _ = ghostty_surface_mouse_button(surface, state, button, mods)
   }
 
+  /// マウス座標をサーフェスに通知する。
   private func updateMousePosition(_ event: NSEvent) {
     guard let surface else { return }
     let point = convert(event.locationInWindow, from: nil)
@@ -259,6 +278,7 @@ public class TerminalView: NSView {
 
   // MARK: - Search
 
+  /// 検索バーを表示する。既に表示中の場合はフォーカスを移す。
   @objc public func showSearchBar(_ sender: Any?) {
     if let searchBar {
       searchBar.focusSearchField()
@@ -268,6 +288,7 @@ public class TerminalView: NSView {
     sendSearchQuery("")
   }
 
+  /// 次の検索結果にナビゲートする。
   @objc public func findNext(_ sender: Any?) {
     guard let surface, searchBar != nil else { return }
     let action = "navigate_search:next"
@@ -276,6 +297,7 @@ public class TerminalView: NSView {
     )
   }
 
+  /// 前の検索結果にナビゲートする。
   @objc public func findPrevious(_ sender: Any?) {
     guard let surface, searchBar != nil else { return }
     let action = "navigate_search:previous"
@@ -284,6 +306,8 @@ public class TerminalView: NSView {
     )
   }
 
+  /// libghostty からの検索開始アクションに応答して検索バーを表示する。
+  /// - Parameter needle: 初期検索文字列。`nil` の場合は空欄で開く。
   func startSearch(needle: String?) {
     if let searchBar {
       if let needle, !needle.isEmpty {
@@ -295,26 +319,31 @@ public class TerminalView: NSView {
     createSearchBar(needle: needle)
   }
 
+  /// libghostty からの検索終了アクションに応答して検索バーを閉じる。
   func endSearch() {
     dismissSearchBar()
   }
 
+  /// 検索結果の合計件数を更新する。
   func updateSearchTotal(_ total: Int?) {
     searchTotal = total
     searchBar?.updateResults(total: searchTotal, selected: searchSelected)
   }
 
+  /// 現在選択されている検索結果のインデックスを更新する。
   func updateSearchSelected(_ selected: Int?) {
     searchSelected = selected
     searchBar?.updateResults(total: searchTotal, selected: searchSelected)
   }
 
+  /// 検索を終了し、サーフェスに終了を通知して検索バーを閉じる。
   private func closeSearch() {
     guard searchBar != nil else { return }
     sendEndSearch()
     dismissSearchBar()
   }
 
+  /// 検索バーを生成してビューに追加する。
   private func createSearchBar(needle: String? = nil) {
     let bar = SearchBarView()
     bar.delegate = self
@@ -330,6 +359,7 @@ public class TerminalView: NSView {
     bar.focusSearchField()
   }
 
+  /// 検索バーをビューから除去し、フォーカスをターミナルに戻す。
   private func dismissSearchBar() {
     searchBar?.removeFromSuperview()
     searchBar = nil
@@ -338,6 +368,7 @@ public class TerminalView: NSView {
     window?.makeFirstResponder(self)
   }
 
+  /// 検索クエリをサーフェスに送信する。
   private func sendSearchQuery(_ query: String) {
     guard let surface else { return }
     let action = "search:\(query)"
@@ -346,6 +377,7 @@ public class TerminalView: NSView {
     )
   }
 
+  /// 検索終了コマンドをサーフェスに送信する。
   private func sendEndSearch() {
     guard let surface else { return }
     let action = "end_search"

@@ -1,6 +1,10 @@
 import SwiftUI
 import Terminal
 
+/// SwiftTerminal アプリケーションのエントリポイント。
+///
+/// マルチウィンドウ対応のターミナルアプリケーション。
+/// `WindowGroup` でウィンドウごとに ``WindowModel`` を管理する。
 @main struct SwiftTerminalApp: App {
   @State
   private var coordinator = AppCoordinator()

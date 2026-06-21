@@ -1,8 +1,13 @@
 import SwiftUI
 
+/// 単一ターミナルウィンドウのルートビュー。
+///
+/// サイドバーとターミナルコンテナを `NavigationSplitView` で構成し、
+/// ウィンドウのライフサイクル管理を行う。
 struct TerminalWindowView: View {
   @Environment(AppCoordinator.self) private var coordinator
   @Environment(\.dismiss) private var dismiss
+  /// このウィンドウに対応するモデル。
   let model: WindowModel
 
   var body: some View {

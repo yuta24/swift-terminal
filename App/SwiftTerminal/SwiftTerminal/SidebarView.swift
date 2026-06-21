@@ -1,7 +1,12 @@
 import SwiftUI
 
+/// ウィンドウ左側のタブ一覧サイドバー。
+///
+/// セッションをタブとして縦に並べ、ドラッグ&ドロップによる
+/// ウィンドウ間のタブ移動をサポートする。
 struct SidebarView: View {
   @Environment(AppCoordinator.self) private var coordinator
+  /// 表示対象のウィンドウモデル。
   let model: WindowModel
 
   var body: some View {
@@ -35,6 +40,7 @@ struct SidebarView: View {
     }
   }
 
+  /// ドロップされたセッションをターゲット位置に転送する。
   private func handleDrop(items: [String], targetSessionID: UUID) -> Bool {
     guard let uuidString = items.first,
           let draggedSessionID = UUID(uuidString: uuidString),
@@ -57,11 +63,17 @@ struct SidebarView: View {
   }
 }
 
+/// サイドバー内の個々のタブアイテム。
 struct TabItemView: View {
+  /// タブに表示するタイトル。
   let title: String
+  /// 選択状態かどうか。
   let isSelected: Bool
+  /// 閉じるボタンを表示するかどうか。
   let canClose: Bool
+  /// タブが選択されたときのアクション。
   let onSelect: () -> Void
+  /// タブが閉じられたときのアクション。
   let onClose: () -> Void
 
   var body: some View {

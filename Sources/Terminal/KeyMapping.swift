@@ -1,6 +1,9 @@
 import AppKit
 import GhosttyKit
 
+/// macOS のハードウェアキーコードを libghostty のキー列挙値に変換する。
+/// - Parameter keyCode: `NSEvent.keyCode` の値。
+/// - Returns: 対応する `ghostty_input_key_e`。不明なキーの場合は `GHOSTTY_KEY_UNIDENTIFIED`。
 // swiftlint:disable:next function_body_length
 func translateKeyCode(_ keyCode: UInt16) -> ghostty_input_key_e {
   switch keyCode {
@@ -128,6 +131,9 @@ func translateKeyCode(_ keyCode: UInt16) -> ghostty_input_key_e {
   }
 }
 
+/// macOS の修飾キーフラグを libghostty の修飾キービットマスクに変換する。
+/// - Parameter flags: `NSEvent.modifierFlags` の値。
+/// - Returns: 対応する `ghostty_input_mods_e`。
 func translateModifiers(_ flags: NSEvent.ModifierFlags) -> ghostty_input_mods_e {
   var mods = Int32(GHOSTTY_MODS_NONE.rawValue)
   if flags.contains(.shift) { mods |= Int32(GHOSTTY_MODS_SHIFT.rawValue) }

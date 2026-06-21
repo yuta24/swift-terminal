@@ -1,8 +1,14 @@
 import SwiftUI
 import Terminal
 
+/// ``TerminalContainerView`` を SwiftUI に橋渡しする `NSViewRepresentable`。
+///
+/// ``WindowModel`` のセッション状態に応じて ``TerminalView`` の
+/// 生成・表示切替・破棄を行う。
 struct TerminalContainerRepresentable: NSViewRepresentable {
+  /// 対象ウィンドウのモデル。
   let model: WindowModel
+  /// アプリケーションコーディネーター。
   let coordinator: AppCoordinator
 
   func makeNSView(context: Context) -> TerminalContainerView {
@@ -30,13 +36,27 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
   }
 }
 
+/// 複数の ``TerminalView`` を管理し、選択されたタブのみを表示するコンテナ。
+///
+/// セッション ID ごとに ``TerminalView`` を保持し、セッションの追加・削除・
+/// 選択切替・ウィンドウ間転送に対応する。
 class TerminalContainerView: NSView {
   private var terminalViews: [UUID: TerminalView] = [:]
   private var detachedIDs: Set<UUID> = []
   private var currentSelectedID: UUID?
+  /// セッションが閉じられたときのコールバック。
   var onSessionClose: ((UUID) -> Void)?
+  /// セッションのタイトルが更新されたときのコールバック。
   var onTitleUpdate: ((String, UUID) -> Void)?
 
+  /// セッション一覧と選択状態に基づいてビューを同期する。
+  ///
+  /// 不要になったビューの破棄、新規セッション用ビューの生成、
+  /// 選択タブの表示切替を行う。
+  /// - Parameters:
+  ///   - sessions: 現在のセッション一覧。
+  ///   - selectedID: 選択されているセッションの ID。
+  ///   - consumePending: 転送中のビューを取得するクロージャ。
   func update(
     sessions: [TerminalSession],
     selectedID: UUID?,
@@ -89,6 +109,7 @@ class TerminalContainerView: NSView {
     }
   }
 
+  /// すべてのターミナルビューを破棄してクリーンアップする。
   func teardownAll() {
     for (_, view) in terminalViews {
       view.teardown()
@@ -97,6 +118,9 @@ class TerminalContainerView: NSView {
     terminalViews.removeAll()
   }
 
+  /// 指定セッションのビューを分離して返す。ウィンドウ間転送に使用。
+  /// - Parameter sessionID: 分離するセッションの ID。
+  /// - Returns: 分離された ``TerminalView``。見つからない場合は `nil`。
   func detachView(for sessionID: UUID) -> TerminalView? {
     guard let view = terminalViews.removeValue(forKey: sessionID) else { return nil }
     detachedIDs.insert(sessionID)
@@ -105,6 +129,7 @@ class TerminalContainerView: NSView {
     return view
   }
 
+  /// 転送されたビューをこのコンテナに取り込む。
   private func adoptView(_ view: TerminalView, for sessionID: UUID) {
     view.frame = bounds
     view.autoresizingMask = [.width, .height]
