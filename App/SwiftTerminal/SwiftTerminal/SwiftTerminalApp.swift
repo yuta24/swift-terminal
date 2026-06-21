@@ -19,7 +19,7 @@ import Terminal
     WindowGroup(id: "terminal", for: UUID.self) { $windowID in
       if let model = coordinator.windowModel(for: windowID) {
         TerminalWindowView(model: model)
-          .environment(coordinator)
+          .environment(\.coordinator, coordinator)
       }
     } defaultValue: {
       coordinator.createWindow().id

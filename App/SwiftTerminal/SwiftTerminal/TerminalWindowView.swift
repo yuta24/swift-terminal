@@ -5,10 +5,14 @@ import SwiftUI
 /// サイドバーとターミナルコンテナを `NavigationSplitView` で構成し、
 /// ウィンドウのライフサイクル管理を行う。
 struct TerminalWindowView: View {
-  @Environment(AppCoordinator.self) private var coordinator
-  @Environment(\.dismiss) private var dismiss
   /// このウィンドウに対応するモデル。
   let model: WindowModel
+
+  @Environment(\.coordinator)
+  private var coordinator
+
+  @Environment(\.dismiss)
+  private var dismiss
 
   var body: some View {
     NavigationSplitView {

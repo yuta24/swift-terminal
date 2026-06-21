@@ -8,7 +8,7 @@ struct SidebarView: View {
   /// 表示対象のウィンドウモデル。
   let model: WindowModel
 
-  @Environment(AppCoordinator.self)
+  @Environment(\.coordinator)
   private var coordinator
 
   var body: some View {
