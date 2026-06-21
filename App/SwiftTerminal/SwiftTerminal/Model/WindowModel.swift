@@ -12,12 +12,11 @@ final class WindowModel: Identifiable {
   private(set) var selectedSessionID: UUID?
   /// このウィンドウに属するセッションの配列。
   private(set) var sessions: [TerminalSession] = []
-  private weak var coordinator: AppCoordinator?
+  private var sessionNumber = 0
 
   /// ウィンドウモデルを作成し、初期セッションを1つ追加する。
-  init(id: UUID = UUID(), coordinator: AppCoordinator) {
+  init(id: UUID = UUID()) {
     self.id = id
-    self.coordinator = coordinator
     addSession()
   }
 
@@ -42,8 +41,8 @@ final class WindowModel: Identifiable {
 
   /// 新しいセッションを追加し、選択状態にする。
   func addSession() {
-    let number = coordinator?.nextNumber() ?? 1
-    let session = TerminalSession(title: "Terminal \(number)")
+    sessionNumber += 1
+    let session = TerminalSession(title: "Terminal \(sessionNumber)")
     sessions.append(session)
     selectedSessionID = session.id
   }

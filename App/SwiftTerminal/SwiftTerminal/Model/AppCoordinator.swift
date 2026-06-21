@@ -9,21 +9,14 @@ import Terminal
 final class AppCoordinator {
   /// ウィンドウ ID をキーとするウィンドウモデルの辞書。
   private(set) var windowModels: [UUID: WindowModel] = [:]
-  private var sessionNumber = 1
 
   private var containers: [UUID: WeakRef<TerminalContainerView>] = [:]
   private var pendingTransfers: [UUID: TerminalView] = [:]
 
-  /// 次のセッション番号を採番して返す。
-  func nextNumber() -> Int {
-    defer { sessionNumber += 1 }
-    return sessionNumber
-  }
-
   /// 新しいウィンドウモデルを作成し、管理下に追加する。
   /// - Returns: 作成された ``WindowModel``。
   func createWindow() -> WindowModel {
-    let model = WindowModel(coordinator: self)
+    let model = WindowModel()
     windowModels[model.id] = model
     return model
   }
