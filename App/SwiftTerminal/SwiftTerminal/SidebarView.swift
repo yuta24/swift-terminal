@@ -5,9 +5,11 @@ import SwiftUI
 /// セッションをタブとして縦に並べ、ドラッグ&ドロップによる
 /// ウィンドウ間のタブ移動をサポートする。
 struct SidebarView: View {
-  @Environment(AppCoordinator.self) private var coordinator
   /// 表示対象のウィンドウモデル。
   let model: WindowModel
+
+  @Environment(AppCoordinator.self)
+  private var coordinator
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {

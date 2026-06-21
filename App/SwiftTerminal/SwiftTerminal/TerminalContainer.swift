@@ -102,8 +102,9 @@ class TerminalContainerView: NSView {
     if selectedID != currentSelectedID {
       currentSelectedID = selectedID
       if let selectedID, let selectedView = terminalViews[selectedID] {
-        DispatchQueue.main.async {
-          self.window?.makeFirstResponder(selectedView)
+        DispatchQueue.main.async { [weak self] in
+          guard let window = self?.window, selectedView.window === window else { return }
+          window.makeFirstResponder(selectedView)
         }
       }
     }

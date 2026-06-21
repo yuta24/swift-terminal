@@ -12,7 +12,8 @@ import Terminal
   @FocusedValue(\.windowModel)
   private var focusedWindowModel: WindowModel?
 
-  @Environment(\.openWindow) private var openWindow
+  @Environment(\.openWindow)
+  private var openWindow
 
   var body: some Scene {
     WindowGroup(id: "terminal", for: UUID.self) { $windowID in
