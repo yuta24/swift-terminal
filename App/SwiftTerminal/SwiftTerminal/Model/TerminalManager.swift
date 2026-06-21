@@ -2,12 +2,18 @@ import Foundation
 
 @Observable
 final class TerminalManager {
-  var sessions: [TerminalSession] = []
-  var selectedSessionID: UUID?
+  private(set) var selectedSessionID: UUID?
+
+  private(set) var sessions: [TerminalSession] = []
+
   private var nextNumber = 1
 
   init() {
     addSession()
+  }
+
+  func selectSession(_ id: UUID) {
+    selectedSessionID = id
   }
 
   func addSession() {

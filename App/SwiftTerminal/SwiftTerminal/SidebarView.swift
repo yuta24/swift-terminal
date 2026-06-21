@@ -12,7 +12,7 @@ struct SidebarView: View {
               title: session.title,
               isSelected: manager.selectedSessionID == session.id,
               canClose: manager.sessions.count > 1,
-              onSelect: { manager.selectedSessionID = session.id },
+              onSelect: { manager.selectSession(session.id) },
               onClose: { manager.closeSession(session.id) }
             )
           }

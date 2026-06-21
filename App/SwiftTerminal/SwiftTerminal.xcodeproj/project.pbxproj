@@ -38,7 +38,9 @@
 				000000000000000000000010 /* SwiftTerminal */,
 				000000000000000000000020 /* Products */,
 			);
+			indentWidth = 2;
 			sourceTree = "<group>";
+			tabWidth = 2;
 		};
 		000000000000000000000020 /* Products */ = {
 			isa = PBXGroup;
@@ -120,43 +122,25 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		987F0CE52FE6E0DB00AE5409 /* SwiftFormat */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = SwiftFormat;
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/bash;
-			shellScript = "\"${SRCROOT}/../../scripts/swiftformat.sh\"\n";
-		};
 		987F0CE42FE6E0DB00AE5409 /* SwiftLint */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
 			name = SwiftLint;
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "\"${SRCROOT}/../../scripts/swiftlint.sh\"\n";
+			shellScript = (
+				"\"${SRCROOT}/../../scripts/swiftlint.sh\"",
+				"",
+			);
+		};
+		987F0CE52FE6E0DB00AE5409 /* SwiftFormat */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			name = SwiftFormat;
+			shellPath = /bin/bash;
+			shellScript = (
+				"\"${SRCROOT}/../../scripts/swiftformat.sh\"",
+				"",
+			);
 		};
 /* End PBXShellScriptBuildPhase section */
 
