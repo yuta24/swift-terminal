@@ -189,6 +189,7 @@ public class TerminalView: NSView { // swiftlint:disable:this type_body_length
   }
 
   override public func mouseDown(with event: NSEvent) {
+    window?.makeFirstResponder(self)
     handleMouseButton(event, state: GHOSTTY_MOUSE_PRESS, button: GHOSTTY_MOUSE_LEFT)
   }
 

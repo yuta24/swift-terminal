@@ -151,9 +151,7 @@ final class GhosttyApp: @unchecked Sendable {
   /// libghostty は `GHOSTTY_RESOURCES_DIR` から shell integration を、
   /// その親ディレクトリから terminfo を検索する。
   private static func setupResourcesDir() {
-    guard ProcessInfo.processInfo.environment["GHOSTTY_RESOURCES_DIR"] == nil,
-          let bundlePath = Bundle.module.resourcePath
-    else { return }
+    guard let bundlePath = Bundle.module.resourcePath else { return }
     let ghosttyDir = (bundlePath as NSString)
       .appendingPathComponent("ghostty-resources/ghostty")
     setenv("GHOSTTY_RESOURCES_DIR", ghosttyDir, 1)
