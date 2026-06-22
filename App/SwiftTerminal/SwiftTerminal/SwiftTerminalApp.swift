@@ -41,6 +41,14 @@ import Terminal
         }
         .keyboardShortcut("t", modifiers: .command)
 
+        Button("Close Tab") {
+          if let id = focusedWindowModel?.selectedSessionID {
+            focusedWindowModel?.closeSession(id)
+          }
+        }
+        .keyboardShortcut("w", modifiers: .command)
+        .disabled(focusedWindowModel?.selectedSessionID == nil)
+
         Divider()
 
         Button("Show Next Tab") {
