@@ -11,9 +11,9 @@ import QuartzCore
 /// ビューの破棄前に必ず ``teardown()`` を呼び出すこと。
 public class TerminalView: NSView { // swiftlint:disable:this type_body_length
   /// libghostty のサーフェスハンドル。
-  nonisolated(unsafe) private var surface: ghostty_surface_t?
+  nonisolated(unsafe) var surface: ghostty_surface_t?
   /// surface アクセスを保護するロック（render と teardown の競合を防ぐ）。
-  private let surfaceLock = NSLock()
+  let surfaceLock = NSLock()
   /// サーフェスが閉じられたときに呼ばれるコールバック。
   nonisolated(unsafe) public var onClose: (() -> Void)?
   /// ターミナルのタイトルが変更されたときに呼ばれるコールバック。
@@ -22,6 +22,15 @@ public class TerminalView: NSView { // swiftlint:disable:this type_body_length
   private var searchBar: SearchBarView?
   private var searchTotal: Int?
   private var searchSelected: Int?
+
+  /// IME の未確定テキスト（marked text）。
+  var markedTextStorage: NSMutableAttributedString = .init()
+  /// IME の選択範囲。
+  var markedSelectedRange: NSRange = .init(location: NSNotFound, length: 0)
+  /// keyDown で処理中のイベントを保持する。
+  var currentKeyEvent: NSEvent?
+  /// interpretKeyEvents のコールバックで処理されたかを追跡する。
+  var keyEventHandled = false
 
   override public var isFlipped: Bool {
     true
@@ -123,27 +132,55 @@ public class TerminalView: NSView { // swiftlint:disable:this type_body_length
   // MARK: - Keyboard
 
   override public func keyDown(with event: NSEvent) {
-    let key = translateKeyCode(event.keyCode)
-    guard let surface, key != GHOSTTY_KEY_UNIDENTIFIED else {
+    guard let surface else {
       super.keyDown(with: event)
       return
     }
 
+    let key = translateKeyCode(event.keyCode)
     let mods = translateModifiers(event.modifierFlags)
-    let text = event.characters ?? ""
-    let unshifted = event.charactersIgnoringModifiers?.unicodeScalars.first.map { UInt32($0.value) } ?? 0
+    let translationMods = ghostty_surface_key_translation_mods(surface, mods)
 
-    text.withCString { cstr in
+    // IME 変換中でなければバインディングを先にチェックする
+    if key != GHOSTTY_KEY_UNIDENTIFIED, markedTextStorage.length == 0 {
       var input = ghostty_input_key_s()
       input.action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
-      input.mods = mods
+      input.mods = translationMods
       input.consumed_mods = GHOSTTY_MODS_NONE
       input.keycode = UInt32(key.rawValue)
-      input.text = cstr
-      input.unshifted_codepoint = unshifted
       input.composing = false
-      _ = ghostty_surface_key(surface, input)
+
+      var flags = GHOSTTY_BINDING_FLAGS_CONSUMED
+      if ghostty_surface_key_is_binding(surface, input, &flags) {
+        _ = ghostty_surface_key(surface, input)
+        return
+      }
     }
+
+    // IME / テキスト入力システムに委譲する
+    currentKeyEvent = event
+    keyEventHandled = false
+    interpretKeyEvents([event])
+
+    if !keyEventHandled {
+      let text = event.characters ?? ""
+      let unshifted = event.charactersIgnoringModifiers?.unicodeScalars.first
+        .map { UInt32($0.value) } ?? 0
+
+      text.withCString { cstr in
+        var input = ghostty_input_key_s()
+        input.action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
+        input.mods = translationMods
+        input.consumed_mods = GHOSTTY_MODS_NONE
+        input.keycode = UInt32(key.rawValue)
+        input.text = cstr
+        input.unshifted_codepoint = unshifted
+        input.composing = false
+        _ = ghostty_surface_key(surface, input)
+      }
+    }
+
+    currentKeyEvent = nil
   }
 
   override public func keyUp(with event: NSEvent) {
