@@ -20,9 +20,13 @@ import Terminal
       if let model = coordinator.windowModel(for: windowID) {
         TerminalWindowView(model: model)
           .environment(\.coordinator, coordinator)
+      } else {
+        Color.clear.onAppear {
+          coordinator.createWindow(id: windowID)
+        }
       }
     } defaultValue: {
-      coordinator.createWindow().id
+      UUID()
     }
     .commands {
       CommandGroup(replacing: .newItem) {

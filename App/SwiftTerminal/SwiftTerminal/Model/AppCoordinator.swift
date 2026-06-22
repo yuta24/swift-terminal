@@ -15,8 +15,10 @@ final class AppCoordinator {
 
   /// 新しいウィンドウモデルを作成し、管理下に追加する。
   /// - Returns: 作成された ``WindowModel``。
-  func createWindow() -> WindowModel {
-    let model = WindowModel()
+  @discardableResult
+  func createWindow(id: UUID = UUID()) -> WindowModel {
+    if let existing = windowModels[id] { return existing }
+    let model = WindowModel(id: id)
     windowModels[model.id] = model
     return model
   }
