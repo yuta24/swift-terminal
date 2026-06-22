@@ -30,6 +30,8 @@ This project has two build targets sharing a monorepo:
 
 GhosttyKit.xcframework is a vendored binary target (built from [Ghostty](https://github.com/ghostty-org/ghostty) via Zig) that provides the terminal emulation C API (`ghostty.h`). The C types (`ghostty_app_t`, `ghostty_surface_t`, `ghostty_config_t`, etc.) are imported as Swift opaque pointers.
 
+**Shell integration is intentionally unsupported.** Ghostty's shell integration (OSC 133 semantic prompts, OSC 7 PWD reporting, etc.) is not bundled. The embedded libghostty runtime (`app-runtime=none`) does not correctly handle the escape sequences injected by shell integration, causing the shell prompt to not render. Only terminfo (`xterm-ghostty`) is bundled via `GHOSTTY_RESOURCES_DIR`. Do not re-add shell integration resources without first resolving the underlying rendering issue.
+
 ## Language & Platform
 
 - Swift 6 (`swiftLanguageModes: [.v6]`), swift-tools-version 6.2

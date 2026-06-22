@@ -150,8 +150,8 @@ final class GhosttyApp: @unchecked Sendable {
 
   /// SPM バンドル内の ghostty リソースパスを `GHOSTTY_RESOURCES_DIR` に設定する。
   ///
-  /// libghostty は `GHOSTTY_RESOURCES_DIR` から shell integration を、
-  /// その親ディレクトリから terminfo を検索する。
+  /// libghostty はこのディレクトリの親から terminfo を検索する。
+  /// Shell integration リソースは意図的にバンドルしていない。
   private static func setupResourcesDir() {
     guard let bundlePath = Bundle.module.resourcePath else { return }
     let ghosttyDir = (bundlePath as NSString)
