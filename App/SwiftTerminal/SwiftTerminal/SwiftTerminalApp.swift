@@ -77,6 +77,22 @@ import Terminal
         }
         .keyboardShortcut("a", modifiers: .command)
       }
+      CommandGroup(after: .toolbar) {
+        Button("Zoom In") {
+          NSApp.sendAction(#selector(TerminalView.increaseFontSize(_:)), to: nil, from: nil)
+        }
+        .keyboardShortcut("+", modifiers: .command)
+
+        Button("Zoom Out") {
+          NSApp.sendAction(#selector(TerminalView.decreaseFontSize(_:)), to: nil, from: nil)
+        }
+        .keyboardShortcut("-", modifiers: .command)
+
+        Button("Actual Size") {
+          NSApp.sendAction(#selector(TerminalView.resetFontSize(_:)), to: nil, from: nil)
+        }
+        .keyboardShortcut("0", modifiers: .command)
+      }
       CommandGroup(after: .textEditing) {
         Divider()
         Button("Find...") {
