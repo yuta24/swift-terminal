@@ -26,11 +26,29 @@ extension TerminalView {
   }
 
   override public func rightMouseDown(with event: NSEvent) {
-    handleMouseButton(event, state: GHOSTTY_MOUSE_PRESS, button: GHOSTTY_MOUSE_RIGHT)
+    guard let surface else {
+      super.rightMouseDown(with: event)
+      return
+    }
+    updateMousePosition(event)
+    let mods = translateModifiers(event.modifierFlags)
+    if ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_RIGHT, mods) {
+      return
+    }
+    super.rightMouseDown(with: event)
   }
 
   override public func rightMouseUp(with event: NSEvent) {
-    handleMouseButton(event, state: GHOSTTY_MOUSE_RELEASE, button: GHOSTTY_MOUSE_RIGHT)
+    guard let surface else {
+      super.rightMouseUp(with: event)
+      return
+    }
+    updateMousePosition(event)
+    let mods = translateModifiers(event.modifierFlags)
+    if ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_RIGHT, mods) {
+      return
+    }
+    super.rightMouseUp(with: event)
   }
 
   override public func mouseMoved(with event: NSEvent) {
@@ -65,8 +83,7 @@ extension TerminalView {
   private func updateMousePosition(_ event: NSEvent) {
     guard let surface else { return }
     let point = convert(event.locationInWindow, from: nil)
-    let scale = window?.backingScaleFactor ?? 1.0
     let mods = translateModifiers(event.modifierFlags)
-    ghostty_surface_mouse_pos(surface, point.x * scale, point.y * scale, mods)
+    ghostty_surface_mouse_pos(surface, point.x, point.y, mods)
   }
 }

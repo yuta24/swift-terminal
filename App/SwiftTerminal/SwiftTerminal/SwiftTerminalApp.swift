@@ -61,6 +61,22 @@ import Terminal
         }
         .keyboardShortcut("[", modifiers: [.command, .shift])
       }
+      CommandGroup(replacing: .pasteboard) {
+        Button("Copy") {
+          NSApp.sendAction(#selector(TerminalView.copy(_:)), to: nil, from: nil)
+        }
+        .keyboardShortcut("c", modifiers: .command)
+
+        Button("Paste") {
+          NSApp.sendAction(#selector(TerminalView.paste(_:)), to: nil, from: nil)
+        }
+        .keyboardShortcut("v", modifiers: .command)
+
+        Button("Select All") {
+          NSApp.sendAction(#selector(TerminalView.selectAll(_:)), to: nil, from: nil)
+        }
+        .keyboardShortcut("a", modifiers: .command)
+      }
       CommandGroup(after: .textEditing) {
         Divider()
         Button("Find...") {

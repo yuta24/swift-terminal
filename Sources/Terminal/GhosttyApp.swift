@@ -30,18 +30,40 @@ final class GhosttyApp: @unchecked Sendable {
     ghostty_config_finalize(config)
     defer { ghostty_config_free(config) }
 
-    var runtime = ghostty_runtime_config_s()
-    runtime.wakeup_cb = { _ in
+    var runtime = Self.makeRuntimeConfig()
+    app = ghostty_app_new(&runtime, config)
+  }
+
+  private static func makeRuntimeConfig() -> ghostty_runtime_config_s {
+    var cfg = ghostty_runtime_config_s()
+    cfg.wakeup_cb = { _ in
       DispatchQueue.main.async { @Sendable in
         GhosttyApp.shared.tick() // swiftlint:disable:this prefer_self_in_static_references
       }
     }
-    runtime.action_cb = { _, target, action in
+    cfg.action_cb = { _, target, action in
       GhosttyApp.handleAction(target, action) // swiftlint:disable:this prefer_self_in_static_references
     }
-    runtime.read_clipboard_cb = { _, _, _ in false }
-    runtime.confirm_read_clipboard_cb = { _, _, _, _ in }
-    runtime.write_clipboard_cb = { _, clipboard, content, count, _ in
+    cfg.read_clipboard_cb = { ud, clipboard, state in
+      guard clipboard == GHOSTTY_CLIPBOARD_STANDARD, let ud else { return false }
+      let view = Unmanaged<TerminalView>.fromOpaque(ud).takeUnretainedValue()
+      guard let surface = view.surface else { return false }
+      guard let str = NSPasteboard.general.string(forType: .string) else { return false }
+      str.withCString { ptr in
+        ghostty_surface_complete_clipboard_request(surface, ptr, state, false)
+      }
+      return true
+    }
+    cfg.confirm_read_clipboard_cb = { ud, cString, state, request in
+      guard let ud, let cString else { return }
+      let view = Unmanaged<TerminalView>.fromOpaque(ud).takeUnretainedValue()
+      let contents = String(cString: cString)
+      nonisolated(unsafe) let sendableState = state
+      DispatchQueue.main.async { @Sendable in
+        view.showClipboardConfirmation(contents: contents, state: sendableState, request: request)
+      }
+    }
+    cfg.write_clipboard_cb = { _, clipboard, content, count, _ in
       guard clipboard == GHOSTTY_CLIPBOARD_STANDARD,
             count > 0, let content,
             let data = content.pointee.data else { return }
@@ -51,15 +73,14 @@ final class GhosttyApp: @unchecked Sendable {
         NSPasteboard.general.setString(str, forType: .string)
       }
     }
-    runtime.close_surface_cb = { ud, _ in
+    cfg.close_surface_cb = { ud, _ in
       guard let ud else { return }
       let view = Unmanaged<TerminalView>.fromOpaque(ud).takeUnretainedValue()
       DispatchQueue.main.async { @Sendable in
         view.onClose?()
       }
     }
-
-    app = ghostty_app_new(&runtime, config)
+    return cfg
   }
 
   /// libghostty のメインループを1フレーム分進める。
