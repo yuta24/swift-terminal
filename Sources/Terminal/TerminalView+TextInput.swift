@@ -27,14 +27,17 @@ extension TerminalView: NSTextInputClient {
       let key = translateKeyCode(event.keyCode)
       let rawMods = translateModifiers(event.modifierFlags)
       let mods = ghostty_surface_key_translation_mods(surface, rawMods)
-      let unshifted = event.charactersIgnoringModifiers?.unicodeScalars.first
+      let unshifted = event.characters(byApplyingModifiers: [])?.unicodeScalars.first
         .map { UInt32($0.value) } ?? 0
+      let consumedMods = translateModifiers(
+        event.modifierFlags.subtracting([.control, .command])
+      )
 
       text.withCString { cstr in
         var input = ghostty_input_key_s()
         input.action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
         input.mods = mods
-        input.consumed_mods = GHOSTTY_MODS_NONE
+        input.consumed_mods = consumedMods
         input.keycode = UInt32(key.rawValue)
         input.text = cstr
         input.unshifted_codepoint = unshifted
@@ -131,20 +134,13 @@ extension TerminalView: NSTextInputClient {
     let key = translateKeyCode(event.keyCode)
     let rawMods = translateModifiers(event.modifierFlags)
     let mods = ghostty_surface_key_translation_mods(surface, rawMods)
-    let text = event.characters ?? ""
-    let unshifted = event.charactersIgnoringModifiers?.unicodeScalars.first
-      .map { UInt32($0.value) } ?? 0
 
-    text.withCString { cstr in
-      var input = ghostty_input_key_s()
-      input.action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
-      input.mods = mods
-      input.consumed_mods = GHOSTTY_MODS_NONE
-      input.keycode = UInt32(key.rawValue)
-      input.text = cstr
-      input.unshifted_codepoint = unshifted
-      input.composing = false
-      _ = ghostty_surface_key(surface, input)
-    }
+    var input = ghostty_input_key_s()
+    input.action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
+    input.mods = mods
+    input.consumed_mods = GHOSTTY_MODS_NONE
+    input.keycode = UInt32(key.rawValue)
+    input.composing = false
+    _ = ghostty_surface_key(surface, input)
   }
 }
