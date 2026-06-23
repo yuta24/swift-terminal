@@ -15,6 +15,7 @@ class SplitContainerView: NSView {
   private var terminalViews: [UUID: TerminalView] = [:]
   private var dividers: [DividerView] = []
   private var focusedLeafID: UUID?
+  private var focusBorderView: FocusBorderView?
 
   var onSessionClose: ((UUID) -> Void)?
   var onTitleUpdate: ((String, UUID) -> Void)?
@@ -78,6 +79,8 @@ class SplitContainerView: NSView {
       d.removeFromSuperview()
     }
     dividers.removeAll()
+    focusBorderView?.removeFromSuperview()
+    focusBorderView = nil
   }
 
   func detachView(for id: UUID) -> TerminalView? {
@@ -152,6 +155,7 @@ class SplitContainerView: NSView {
     }
     dividers.removeAll()
     layoutNode(node, in: bounds)
+    refreshFocusBorder()
   }
 
   // MARK: - Dividers
@@ -202,24 +206,23 @@ class SplitContainerView: NSView {
       }
       dividers.removeAll()
       layoutNode(node, in: bounds)
+      refreshFocusBorder()
       onTreeUpdate?(node)
     }
   }
 
   // MARK: - Focus
 
-  func setAllOccluded(_ occluded: Bool) {
-    for (_, view) in terminalViews {
-      view.setOccluded(occluded)
-      if occluded { view.setFocus(false) }
-    }
-  }
-
   private func updateFocus(_ focusedID: UUID?) {
+    let hasSplits = terminalViews.count > 1
+    var focusedFrame: NSRect?
     for (id, view) in terminalViews {
       let isFocused = id == focusedID
       view.setOccluded(false)
       view.setFocus(isFocused)
+      if hasSplits, isFocused {
+        focusedFrame = view.frame
+      }
       if isFocused {
         DispatchQueue.main.async { [weak self] in
           guard let self, let window, view.window === window else { return }
@@ -229,12 +232,48 @@ class SplitContainerView: NSView {
         }
       }
     }
+    updateFocusBorder(frame: focusedFrame)
   }
 }
 
 // MARK: - View Creation
 
 extension SplitContainerView {
+  func refreshFocusBorder() {
+    guard terminalViews.count > 1,
+          let focusedID = focusedLeafID,
+          let view = terminalViews[focusedID] else {
+      updateFocusBorder(frame: nil)
+      return
+    }
+    updateFocusBorder(frame: view.frame)
+  }
+
+  func updateFocusBorder(frame: NSRect?) {
+    guard let frame else {
+      focusBorderView?.removeFromSuperview()
+      focusBorderView = nil
+      return
+    }
+    if focusBorderView == nil {
+      focusBorderView = FocusBorderView()
+    }
+    guard let border = focusBorderView else { return }
+    border.frame = frame
+    border.needsDisplay = true
+    if border.superview !== self {
+      addSubview(border)
+    }
+    addSubview(border, positioned: .above, relativeTo: nil)
+  }
+
+  func setAllOccluded(_ occluded: Bool) {
+    for (_, view) in terminalViews {
+      view.setOccluded(occluded)
+      if occluded { view.setFocus(false) }
+    }
+  }
+
   func createTerminalView(for id: UUID) {
     let view = TerminalView(frame: bounds)
     view.autoresizingMask = []
@@ -272,6 +311,38 @@ extension SplitContainerView {
       guard let self, !self.isApplyingFocus else { return }
       onFocusChange?(leafID)
     }
+  }
+}
+
+// MARK: - Focus Border View
+
+private class FocusBorderView: NSView {
+  private let borderWidth: CGFloat = 1
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.zPosition = 100
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError()
+  }
+
+  override var isFlipped: Bool {
+    true
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    nil
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    NSColor.controlAccentColor.setStroke()
+    let path = NSBezierPath(rect: bounds.insetBy(dx: borderWidth / 2, dy: borderWidth / 2))
+    path.lineWidth = borderWidth
+    path.stroke()
   }
 }
 
