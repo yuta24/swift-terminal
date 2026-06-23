@@ -3,13 +3,18 @@ import SwiftUI
 /// ウィンドウ左側のタブ一覧サイドバー。
 ///
 /// セッションをタブとして縦に並べ、ドラッグ&ドロップによる
-/// ウィンドウ間のタブ移動をサポートする。
+/// タブの並び替えおよびウィンドウ間のタブ移動をサポートする。
 struct SidebarView: View {
   /// 表示対象のウィンドウモデル。
   let model: WindowModel
 
   @Environment(\.coordinator)
   private var coordinator
+
+  /// ドロップインジケーターの表示対象セッション ID。
+  /// `nil` のとき末尾領域がターゲット。
+  @State private var dropTargetID: UUID?
+  @State private var isDropTargetingTail = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -22,11 +27,38 @@ struct SidebarView: View {
               onSelect: { model.selectSession(session.id) },
               onClose: { model.closeSession(session.id) }
             )
+            .overlay(alignment: .top) {
+              if dropTargetID == session.id {
+                DropIndicatorView()
+              }
+            }
             .draggable(session.id.uuidString)
             .dropDestination(for: String.self) { items, _ in
-              handleDrop(items: items, targetSessionID: session.id)
+              dropTargetID = nil
+              return handleDrop(items: items, targetIndex: indexOfSession(session.id))
+            } isTargeted: { isTargeted in
+              if isTargeted {
+                dropTargetID = session.id
+              } else if dropTargetID == session.id {
+                dropTargetID = nil
+              }
             }
           }
+
+          // 末尾へのドロップ領域
+          Color.clear
+            .frame(height: 20)
+            .overlay(alignment: .top) {
+              if isDropTargetingTail {
+                DropIndicatorView()
+              }
+            }
+            .dropDestination(for: String.self) { items, _ in
+              isDropTargetingTail = false
+              return handleDrop(items: items, targetIndex: model.sessions.count)
+            } isTargeted: { isTargeted in
+              isDropTargetingTail = isTargeted
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 8)
@@ -36,15 +68,21 @@ struct SidebarView: View {
     }
   }
 
-  /// ドロップされたセッションをターゲット位置に転送する。
-  private func handleDrop(items: [String], targetSessionID: UUID) -> Bool {
+  private func indexOfSession(_ id: UUID) -> Int {
+    model.sessions.firstIndex(where: { $0.id == id }) ?? model.sessions.count
+  }
+
+  /// ドロップされたセッションをターゲット位置に移動または転送する。
+  private func handleDrop(items: [String], targetIndex: Int) -> Bool {
     guard let uuidString = items.first,
-          let draggedSessionID = UUID(uuidString: uuidString),
-          draggedSessionID != targetSessionID
+          let draggedSessionID = UUID(uuidString: uuidString)
     else { return false }
 
-    let targetIndex = model.sessions.firstIndex(where: { $0.id == targetSessionID })
-      ?? model.sessions.count
+    if model.sessions.contains(where: { $0.id == draggedSessionID }) {
+      model.moveSession(draggedSessionID, toIndex: targetIndex)
+      model.selectSession(draggedSessionID)
+      return true
+    }
 
     guard let sourceModel = coordinator.windowModel(containingSession: draggedSessionID)
     else { return false }
@@ -56,6 +94,20 @@ struct SidebarView: View {
       at: targetIndex
     )
     return true
+  }
+}
+
+/// ドロップ位置を示すインジケーター。
+private struct DropIndicatorView: View {
+  var body: some View {
+    HStack(spacing: 0) {
+      Circle()
+        .frame(width: 5, height: 5)
+      Rectangle()
+        .frame(height: 2)
+    }
+    .foregroundStyle(Color.accentColor)
+    .offset(y: -3)
   }
 }
 

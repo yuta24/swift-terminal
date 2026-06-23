@@ -80,6 +80,19 @@ final class WindowModel: Identifiable {
     sessions[index].title = title
   }
 
+  /// 同一ウィンドウ内でセッションを移動する。
+  /// - Parameters:
+  ///   - id: 移動するセッションの ID。
+  ///   - toIndex: 移動先のインデックス。
+  func moveSession(_ id: UUID, toIndex: Int) {
+    guard let fromIndex = sessions.firstIndex(where: { $0.id == id }),
+          fromIndex != toIndex
+    else { return }
+    let session = sessions.remove(at: fromIndex)
+    let adjusted = min(toIndex > fromIndex ? toIndex - 1 : toIndex, sessions.count)
+    sessions.insert(session, at: adjusted)
+  }
+
   /// セッションをこのウィンドウから分離して返す。
   /// - Parameter id: 分離するセッションの ID。
   /// - Returns: 分離された ``TerminalSession``。見つからない場合は `nil`。
