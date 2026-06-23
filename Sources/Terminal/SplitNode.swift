@@ -1,22 +1,28 @@
 import Foundation
-import Terminal
 
 /// ペイン分割の二分木を表す。
 ///
 /// 各ノードは単一のターミナルビュー（リーフ）か、
 /// 水平/垂直に分割された2つの子ノード（スプリット）のいずれか。
-indirect enum SplitNode {
+indirect public enum SplitNode {
   case leaf(id: UUID)
   case split(Split)
 
-  struct Split {
-    let direction: Direction
-    var ratio: CGFloat
-    var left: SplitNode
-    var right: SplitNode
+  public struct Split {
+    public let direction: Direction
+    public var ratio: CGFloat
+    public var left: SplitNode
+    public var right: SplitNode
+
+    public init(direction: Direction, ratio: CGFloat, left: SplitNode, right: SplitNode) {
+      self.direction = direction
+      self.ratio = ratio
+      self.left = left
+      self.right = right
+    }
   }
 
-  enum Direction {
+  public enum Direction {
     case horizontal
     case vertical
   }
@@ -27,7 +33,7 @@ indirect enum SplitNode {
 extension SplitNode {
   /// 指定された ID のリーフを、新しいスプリットに置き換える。
   /// 元のリーフは一方の子となり、新しいリーフが他方に入る。
-  func inserting(
+  public func inserting(
     newID: UUID,
     at targetID: UUID,
     direction: Direction,
@@ -60,7 +66,7 @@ extension SplitNode {
 
   /// 指定された ID のリーフを削除し、兄弟ノードを昇格させる。
   /// ルートがリーフの場合は nil を返す。
-  func removing(_ targetID: UUID) -> SplitNode? {
+  public func removing(_ targetID: UUID) -> SplitNode? {
     switch self {
     case let .leaf(id):
       return id == targetID ? nil : self
@@ -83,8 +89,24 @@ extension SplitNode {
     }
   }
 
+  /// 指定されたリーフの最も近い兄弟サブツリー内のリーフ ID を返す。
+  public func siblingLeafID(of targetID: UUID) -> UUID? {
+    guard case let .split(s) = self else { return nil }
+    if let found = s.left.siblingLeafID(of: targetID)
+      ?? s.right.siblingLeafID(of: targetID) {
+      return found
+    }
+    if s.left.contains(targetID) {
+      return s.right.allLeafIDs.first
+    }
+    if s.right.contains(targetID) {
+      return s.left.allLeafIDs.last
+    }
+    return nil
+  }
+
   /// ツリー内のすべてのリーフ ID を深さ優先順で返す。
-  var allLeafIDs: [UUID] {
+  public var allLeafIDs: [UUID] {
     switch self {
     case let .leaf(id):
       [id]
@@ -94,7 +116,7 @@ extension SplitNode {
   }
 
   /// 指定された ID を含むか判定する。
-  func contains(_ id: UUID) -> Bool {
+  public func contains(_ id: UUID) -> Bool {
     switch self {
     case let .leaf(leafID):
       leafID == id
@@ -104,14 +126,14 @@ extension SplitNode {
   }
 
   /// 指定された ID の次のリーフ ID を返す（循環）。
-  func nextLeaf(after id: UUID) -> UUID? {
+  public func nextLeaf(after id: UUID) -> UUID? {
     let ids = allLeafIDs
     guard let index = ids.firstIndex(of: id) else { return nil }
     return ids[(index + 1) % ids.count]
   }
 
   /// 指定された ID の前のリーフ ID を返す（循環）。
-  func previousLeaf(before id: UUID) -> UUID? {
+  public func previousLeaf(before id: UUID) -> UUID? {
     let ids = allLeafIDs
     guard let index = ids.firstIndex(of: id) else { return nil }
     return ids[(index - 1 + ids.count) % ids.count]
@@ -122,7 +144,7 @@ extension SplitNode {
 
 extension SplitNode {
   /// 左の子にターゲット ID を含むスプリットの比率を更新する。
-  mutating func updateRatio(_ ratio: CGFloat, forSplitWithLeftContaining id: UUID) {
+  public mutating func updateRatio(_ ratio: CGFloat, forSplitWithLeftContaining id: UUID) {
     guard case var .split(s) = self else { return }
     if s.left.contains(id) {
       s.ratio = ratio

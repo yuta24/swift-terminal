@@ -43,8 +43,10 @@ import Terminal
         .keyboardShortcut("t", modifiers: .command)
 
         Button("Close Tab") {
-          if let id = focusedWindowModel?.selectedSessionID {
-            focusedWindowModel?.closeSession(id)
+          if let model = focusedWindowModel,
+             let sessionID = model.selectedSessionID {
+            let leafID = model.focusedLeaf(for: sessionID)
+            model.closeSplitLeaf(leafID)
           }
         }
         .keyboardShortcut("w", modifiers: .command)
@@ -67,7 +69,7 @@ import Terminal
         Button("Split Right") {
           if let model = focusedWindowModel,
              let sessionID = model.selectedSessionID {
-            let leafID = model.focusedLeafIDs[sessionID] ?? sessionID
+            let leafID = model.focusedLeaf(for: sessionID)
             model.splitLeaf(leafID, direction: GHOSTTY_SPLIT_DIRECTION_RIGHT)
           }
         }
@@ -76,7 +78,7 @@ import Terminal
         Button("Split Down") {
           if let model = focusedWindowModel,
              let sessionID = model.selectedSessionID {
-            let leafID = model.focusedLeafIDs[sessionID] ?? sessionID
+            let leafID = model.focusedLeaf(for: sessionID)
             model.splitLeaf(leafID, direction: GHOSTTY_SPLIT_DIRECTION_DOWN)
           }
         }

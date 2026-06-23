@@ -1,5 +1,6 @@
 import Foundation
 import GhosttyKit
+import Terminal
 
 /// 単一ウィンドウ内のタブ（セッション）群を管理するモデル。
 ///
@@ -236,10 +237,23 @@ extension WindowModel {
       return
     }
 
+    let nextFocus = tree.siblingLeafID(of: leafID) ?? newTree.allLeafIDs.first
     splitTrees[sessionID] = newTree
     if focusedLeafIDs[sessionID] == leafID {
-      focusedLeafIDs[sessionID] = newTree.allLeafIDs.first
+      focusedLeafIDs[sessionID] = nextFocus
     }
+  }
+
+  /// 指定セッションのフォーカス中リーフ ID を返す。
+  func focusedLeaf(for sessionID: UUID) -> UUID {
+    if let id = focusedLeafIDs[sessionID],
+       splitTrees[sessionID]?.contains(id) == true {
+      return id
+    }
+    if let tree = splitTrees[sessionID] {
+      return tree.allLeafIDs.first ?? sessionID
+    }
+    return sessionID
   }
 
   /// フォーカス中のリーフを設定する。
