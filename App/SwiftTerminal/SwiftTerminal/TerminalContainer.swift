@@ -22,6 +22,9 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
     container.onHoverUrlUpdate = { [weak model] url in
       model?.hoverUrl = url
     }
+    container.onBell = { [weak model] sessionID in
+      model?.markBell(for: sessionID)
+    }
     coordinator.registerContainer(container, for: model.id)
     return container
   }
@@ -53,6 +56,8 @@ class TerminalContainerView: NSView {
   var onTitleUpdate: ((String, UUID) -> Void)?
   /// ホバー URL が変更されたときのコールバック。
   var onHoverUrlUpdate: ((String?) -> Void)?
+  /// ベルが鳴ったときのコールバック。セッション ID を渡す。
+  var onBell: ((UUID) -> Void)?
 
   /// セッション一覧と選択状態に基づいてビューを同期する。
   ///
@@ -95,6 +100,9 @@ class TerminalContainerView: NSView {
         }
         view.onHoverUrlChange = { [weak self] url in
           self?.onHoverUrlUpdate?(url)
+        }
+        view.onBell = { [weak self] in
+          self?.onBell?(sessionID)
         }
         addSubview(view)
         terminalViews[session.id] = view
@@ -153,6 +161,9 @@ class TerminalContainerView: NSView {
     }
     view.onHoverUrlChange = { [weak self] url in
       self?.onHoverUrlUpdate?(url)
+    }
+    view.onBell = { [weak self] in
+      self?.onBell?(sid)
     }
     addSubview(view)
     terminalViews[sessionID] = view

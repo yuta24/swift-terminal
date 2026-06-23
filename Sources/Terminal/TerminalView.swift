@@ -21,6 +21,8 @@ public class TerminalView: NSView {
 
   /// ホバー中の URL が変更されたときに呼ばれるコールバック。
   nonisolated(unsafe) public var onHoverUrlChange: ((String?) -> Void)?
+  /// ターミナルベルが鳴ったときに呼ばれるコールバック。
+  nonisolated(unsafe) public var onBell: (() -> Void)?
 
   lazy var searchController = SearchController(terminalView: self)
 

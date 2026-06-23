@@ -14,6 +14,8 @@ final class WindowModel: Identifiable {
   private(set) var sessions: [TerminalSession] = []
   /// ホバー中の URL。
   var hoverUrl: String?
+  /// ベルが鳴った未確認セッションの ID。
+  private(set) var bellSessionIDs: Set<UUID> = []
   private var sessionNumber = 0
 
   /// ウィンドウモデルを作成し、初期セッションを1つ追加する。
@@ -39,6 +41,16 @@ final class WindowModel: Identifiable {
   /// - Parameter id: 選択するセッションの ID。
   func selectSession(_ id: UUID) {
     selectedSessionID = id
+    bellSessionIDs.remove(id)
+  }
+
+  /// 指定されたセッションにベルマークを付与する。
+  /// 現在選択中のセッションには付与しない。
+  func markBell(for sessionID: UUID) {
+    guard sessionID != selectedSessionID,
+          sessions.contains(where: { $0.id == sessionID })
+    else { return }
+    bellSessionIDs.insert(sessionID)
   }
 
   /// 新しいセッションを追加し、選択状態にする。
@@ -54,6 +66,7 @@ final class WindowModel: Identifiable {
   func closeSession(_ id: UUID) {
     guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
     sessions.remove(at: index)
+    bellSessionIDs.remove(id)
     fixupSelection(afterRemovalOf: id, at: index)
   }
 
@@ -61,14 +74,14 @@ final class WindowModel: Identifiable {
   func selectNext() {
     guard let id = selectedSessionID,
           let index = sessions.firstIndex(where: { $0.id == id }) else { return }
-    selectedSessionID = sessions[(index + 1) % sessions.count].id
+    selectSession(sessions[(index + 1) % sessions.count].id)
   }
 
   /// 前のタブを選択する。先頭の場合は末尾に循環する。
   func selectPrevious() {
     guard let id = selectedSessionID,
           let index = sessions.firstIndex(where: { $0.id == id }) else { return }
-    selectedSessionID = sessions[(index - 1 + sessions.count) % sessions.count].id
+    selectSession(sessions[(index - 1 + sessions.count) % sessions.count].id)
   }
 
   /// セッションのタイトルを更新する。
@@ -99,6 +112,7 @@ final class WindowModel: Identifiable {
   func detachSession(_ id: UUID) -> TerminalSession? {
     guard let index = sessions.firstIndex(where: { $0.id == id }) else { return nil }
     let session = sessions.remove(at: index)
+    bellSessionIDs.remove(id)
     fixupSelection(afterRemovalOf: id, at: index)
     return session
   }
@@ -119,7 +133,7 @@ final class WindowModel: Identifiable {
     if sessions.isEmpty {
       selectedSessionID = nil
     } else {
-      selectedSessionID = sessions[min(removedIndex, sessions.count - 1)].id
+      selectSession(sessions[min(removedIndex, sessions.count - 1)].id)
     }
   }
 }

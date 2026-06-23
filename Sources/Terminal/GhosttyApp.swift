@@ -181,6 +181,14 @@ final class GhosttyApp: @unchecked Sendable {
         }
       }
       return true
+    case GHOSTTY_ACTION_RING_BELL:
+      withSurfaceView(target) { view in
+        DispatchQueue.main.async { @Sendable in
+          NSSound.beep()
+          view.onBell?()
+        }
+      }
+      return true
     case GHOSTTY_ACTION_CELL_SIZE,
          GHOSTTY_ACTION_MOUSE_VISIBILITY,
          GHOSTTY_ACTION_SCROLLBAR,

@@ -24,6 +24,7 @@ struct SidebarView: View {
             TabItemView(
               title: session.title,
               isSelected: model.selectedSessionID == session.id,
+              hasBell: model.bellSessionIDs.contains(session.id),
               onSelect: { model.selectSession(session.id) },
               onClose: { model.closeSession(session.id) }
             )
@@ -117,6 +118,8 @@ struct TabItemView: View {
   let title: String
   /// 選択状態かどうか。
   let isSelected: Bool
+  /// ベルが鳴ったかどうか。
+  let hasBell: Bool
   /// タブが選択されたときのアクション。
   let onSelect: () -> Void
   /// タブが閉じられたときのアクション。
@@ -124,6 +127,11 @@ struct TabItemView: View {
 
   var body: some View {
     HStack(spacing: 4) {
+      if hasBell {
+        Image(systemName: "bell.fill")
+          .font(.system(size: 9))
+          .foregroundStyle(.yellow)
+      }
       Text(title)
         .lineLimit(1)
         .font(.caption)
