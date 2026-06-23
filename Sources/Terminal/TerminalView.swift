@@ -24,6 +24,17 @@ public class TerminalView: NSView {
 
   lazy var searchController = SearchController(terminalView: self)
 
+  /// ウィンドウのキー・可視状態変化を監視するオブザーバー。
+  private var windowObservers: [any NSObjectProtocol] = []
+  /// タブ管理上、この surface が表示対象かどうか。
+  private var isTabVisible = true
+  /// AppKit window が画面上で visible とみなされるかどうか。
+  private var isWindowVisible = false
+  /// タブ管理上、この surface に focus を与えたいかどうか。
+  private var wantsSurfaceFocus = false
+  /// teardown 後に遅延 lifecycle callback から surface が再作成されるのを防ぐ。
+  private var isTornDown = false
+
   /// 現在のマウスカーソル形状。
   var currentCursor: NSCursor = .iBeam
 
@@ -64,6 +75,8 @@ public class TerminalView: NSView {
   ///
   /// `deinit` 前に必ず呼び出すこと。呼び出さない場合はアサーションが発生する。
   public func teardown() {
+    isTornDown = true
+    removeWindowObservers()
     searchController.teardown()
 
     surfaceLock.lock()
@@ -72,8 +85,8 @@ public class TerminalView: NSView {
       return
     }
     self.surface = nil
-    surfaceLock.unlock()
     ghostty_surface_free(surface)
+    surfaceLock.unlock()
     Unmanaged.passUnretained(self).release()
   }
 
@@ -87,15 +100,34 @@ public class TerminalView: NSView {
 
   override public func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    guard window != nil, surface == nil else { return }
+    guard !isTornDown else { return }
+    removeWindowObservers()
+
+    guard let window else {
+      isWindowVisible = false
+      applyVisibility()
+      applyResolvedFocus()
+      return
+    }
+
+    isWindowVisible = window.occlusionState.contains(.visible)
+    addWindowObservers(for: window)
+
+    guard surface == nil else {
+      applyVisibility()
+      applyResolvedFocus()
+      return
+    }
+
     DispatchQueue.main.async { [weak self] in
-      guard let self, window != nil, surface == nil else { return }
+      guard let self, self.window != nil, surface == nil else { return }
       createSurface()
     }
   }
 
   override public func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
+    guard !isTornDown else { return }
     if surface == nil, window != nil, newSize.width > 0, newSize.height > 0 {
       createSurface()
       return
@@ -115,24 +147,31 @@ public class TerminalView: NSView {
 
   override public func becomeFirstResponder() -> Bool {
     let result = super.becomeFirstResponder()
-    if result, let surface {
-      ghostty_surface_set_focus(surface, true)
+    if result {
+      applyResolvedFocus()
     }
     return result
   }
 
   override public func resignFirstResponder() -> Bool {
     let result = super.resignFirstResponder()
-    if result, let surface {
-      ghostty_surface_set_focus(surface, false)
+    if result {
+      applyResolvedFocus()
     }
     return result
   }
 
   /// サーフェスのオクルージョン状態を libghostty に通知する。
   public func setOccluded(_ occluded: Bool) {
-    guard let surface else { return }
-    ghostty_surface_set_occlusion(surface, occluded)
+    isTabVisible = !occluded
+    applyVisibility()
+    applyResolvedFocus()
+  }
+
+  /// サーフェスのフォーカス状態を libghostty に通知する。
+  public func setFocus(_ focused: Bool) {
+    wantsSurfaceFocus = focused
+    applyResolvedFocus()
   }
 
   // MARK: - Cursor
@@ -150,13 +189,14 @@ public class TerminalView: NSView {
       surfaceLock.unlock()
       return
     }
-    surfaceLock.unlock()
     ghostty_surface_draw(surface)
+    surfaceLock.unlock()
   }
 
   // MARK: - Private
 
   private func createSurface() {
+    guard !isTornDown else { return }
     guard let app = GhosttyApp.shared.app, let window else { return }
     guard bounds.width > 0, bounds.height > 0 else { return }
 
@@ -181,9 +221,59 @@ public class TerminalView: NSView {
         UInt32(bounds.width * scale),
         UInt32(bounds.height * scale)
       )
-      ghostty_surface_set_focus(newSurface, window.isKeyWindow)
+      isWindowVisible = window.occlusionState.contains(.visible)
+      applyVisibility()
+      applyResolvedFocus()
     } else {
       retainedSelf.release()
     }
+  }
+
+  private func addWindowObservers(for window: NSWindow) {
+    let names: [Notification.Name] = [
+      NSWindow.didBecomeKeyNotification,
+      NSWindow.didResignKeyNotification,
+      NSWindow.didChangeOcclusionStateNotification
+    ]
+
+    for name in names {
+      let notificationName = name
+      windowObservers.append(
+        NotificationCenter.default.addObserver(
+          forName: notificationName, object: window, queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated {
+            guard let self else { return }
+            if notificationName == NSWindow.didChangeOcclusionStateNotification {
+              self.isWindowVisible = self.window?.occlusionState.contains(.visible) ?? false
+              self.applyVisibility()
+            }
+            self.applyResolvedFocus()
+          }
+        }
+      )
+    }
+  }
+
+  private func removeWindowObservers() {
+    for observer in windowObservers {
+      NotificationCenter.default.removeObserver(observer)
+    }
+    windowObservers.removeAll()
+  }
+
+  private func applyVisibility() {
+    guard let surface else { return }
+    ghostty_surface_set_occlusion(surface, isTabVisible && isWindowVisible)
+  }
+
+  private func applyResolvedFocus() {
+    guard let surface else { return }
+    let focused = wantsSurfaceFocus
+      && isTabVisible
+      && isWindowVisible
+      && window?.isKeyWindow == true
+      && window?.firstResponder === self
+    ghostty_surface_set_focus(surface, focused)
   }
 }

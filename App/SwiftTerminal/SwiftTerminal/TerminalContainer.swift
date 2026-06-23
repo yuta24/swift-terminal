@@ -105,6 +105,7 @@ class TerminalContainerView: NSView {
       let hidden = id != selectedID
       view.isHidden = hidden
       view.setOccluded(hidden)
+      view.setFocus(id == selectedID)
     }
 
     if selectedID != currentSelectedID {
