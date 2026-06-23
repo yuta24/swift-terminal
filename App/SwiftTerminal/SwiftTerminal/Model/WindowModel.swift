@@ -12,6 +12,8 @@ final class WindowModel: Identifiable {
   private(set) var selectedSessionID: UUID?
   /// このウィンドウに属するセッションの配列。
   private(set) var sessions: [TerminalSession] = []
+  /// ホバー中の URL。
+  var hoverUrl: String?
   private var sessionNumber = 0
 
   /// ウィンドウモデルを作成し、初期セッションを1つ追加する。

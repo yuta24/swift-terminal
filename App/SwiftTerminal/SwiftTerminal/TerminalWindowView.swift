@@ -19,6 +19,12 @@ struct TerminalWindowView: View {
       SidebarView(model: model)
     } detail: {
       TerminalContainerRepresentable(model: model, coordinator: coordinator)
+        .overlay(alignment: .bottom) {
+          if let url = model.hoverUrl {
+            URLHoverBannerView(url: url)
+              .allowsHitTesting(true)
+          }
+        }
     }
     .navigationTitle(model.activeTitle)
     .focusedSceneValue(\.windowModel, model)

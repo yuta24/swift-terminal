@@ -19,7 +19,13 @@ public class TerminalView: NSView {
   /// ターミナルのタイトルが変更されたときに呼ばれるコールバック。
   nonisolated(unsafe) public var onTitleChange: ((String) -> Void)?
 
+  /// ホバー中の URL が変更されたときに呼ばれるコールバック。
+  nonisolated(unsafe) public var onHoverUrlChange: ((String?) -> Void)?
+
   lazy var searchController = SearchController(terminalView: self)
+
+  /// 現在のマウスカーソル形状。
+  var currentCursor: NSCursor = .iBeam
 
   /// IME の未確定テキスト（marked text）。
   var markedTextStorage: NSMutableAttributedString = .init()
@@ -124,6 +130,12 @@ public class TerminalView: NSView {
   public func setOccluded(_ occluded: Bool) {
     guard let surface else { return }
     ghostty_surface_set_occlusion(surface, occluded)
+  }
+
+  // MARK: - Cursor
+
+  override public func resetCursorRects() {
+    addCursorRect(bounds, cursor: currentCursor)
   }
 
   // MARK: - Rendering

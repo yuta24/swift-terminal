@@ -19,6 +19,9 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
     container.onTitleUpdate = { [weak model] title, sessionID in
       model?.updateTitle(title, for: sessionID)
     }
+    container.onHoverUrlUpdate = { [weak model] url in
+      model?.hoverUrl = url
+    }
     coordinator.registerContainer(container, for: model.id)
     return container
   }
@@ -48,6 +51,8 @@ class TerminalContainerView: NSView {
   var onSessionClose: ((UUID) -> Void)?
   /// セッションのタイトルが更新されたときのコールバック。
   var onTitleUpdate: ((String, UUID) -> Void)?
+  /// ホバー URL が変更されたときのコールバック。
+  var onHoverUrlUpdate: ((String?) -> Void)?
 
   /// セッション一覧と選択状態に基づいてビューを同期する。
   ///
@@ -88,6 +93,9 @@ class TerminalContainerView: NSView {
         view.onTitleChange = { [weak self] title in
           self?.onTitleUpdate?(title, sessionID)
         }
+        view.onHoverUrlChange = { [weak self] url in
+          self?.onHoverUrlUpdate?(url)
+        }
         addSubview(view)
         terminalViews[session.id] = view
       }
@@ -101,6 +109,7 @@ class TerminalContainerView: NSView {
 
     if selectedID != currentSelectedID {
       currentSelectedID = selectedID
+      onHoverUrlUpdate?(nil)
       if let selectedID, let selectedView = terminalViews[selectedID] {
         DispatchQueue.main.async { [weak self] in
           guard let window = self?.window, selectedView.window === window else { return }
@@ -140,6 +149,9 @@ class TerminalContainerView: NSView {
     }
     view.onTitleChange = { [weak self] title in
       self?.onTitleUpdate?(title, sid)
+    }
+    view.onHoverUrlChange = { [weak self] url in
+      self?.onHoverUrlUpdate?(url)
     }
     addSubview(view)
     terminalViews[sessionID] = view

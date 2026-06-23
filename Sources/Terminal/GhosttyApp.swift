@@ -148,8 +148,40 @@ final class GhosttyApp: @unchecked Sendable {
         }
       }
       return true
+    case GHOSTTY_ACTION_MOUSE_SHAPE:
+      withSurfaceView(target) { view in
+        let shape = action.action.mouse_shape
+        DispatchQueue.main.async { @Sendable in
+          view.setCursorShape(shape)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_MOUSE_OVER_LINK:
+      withSurfaceView(target) { view in
+        let link = action.action.mouse_over_link
+        let url: String? = if link.len > 0, let ptr = link.url {
+          String(data: Data(bytes: ptr, count: link.len), encoding: .utf8)
+        } else {
+          nil
+        }
+        DispatchQueue.main.async { @Sendable in
+          view.onHoverUrlChange?(url)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_OPEN_URL:
+      withSurfaceView(target) { view in
+        let v = action.action.open_url
+        guard let cstr = v.url, v.len > 0,
+              let urlString = String(
+                data: Data(bytes: cstr, count: Int(v.len)), encoding: .utf8
+              ) else { return }
+        DispatchQueue.main.async { @Sendable in
+          view.openUrl(urlString)
+        }
+      }
+      return true
     case GHOSTTY_ACTION_CELL_SIZE,
-         GHOSTTY_ACTION_MOUSE_SHAPE,
          GHOSTTY_ACTION_MOUSE_VISIBILITY,
          GHOSTTY_ACTION_SCROLLBAR,
          GHOSTTY_ACTION_SIZE_LIMIT,
