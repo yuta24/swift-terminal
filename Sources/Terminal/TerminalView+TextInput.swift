@@ -5,14 +5,7 @@ import GhosttyKit
 
 extension TerminalView: NSTextInputClient {
   public func insertText(_ string: Any, replacementRange: NSRange) {
-    guard let surface else { return }
-    keyEventHandled = true
-
-    if hasMarkedText() {
-      ghostty_surface_preedit(surface, nil, 0)
-      markedTextStorage.setAttributedString(NSAttributedString())
-      markedSelectedRange = .init(location: NSNotFound, length: 0)
-    }
+    guard NSApp.currentEvent != nil else { return }
 
     let text: String
     if let s = string as? NSAttributedString {
@@ -23,36 +16,20 @@ extension TerminalView: NSTextInputClient {
       return
     }
 
-    if let event = currentKeyEvent {
-      let key = translateKeyCode(event.keyCode)
-      let rawMods = translateModifiers(event.modifierFlags)
-      let mods = ghostty_surface_key_translation_mods(surface, rawMods)
-      let unshifted = event.characters(byApplyingModifiers: [])?.unicodeScalars.first
-        .map { UInt32($0.value) } ?? 0
-      let consumedMods = translateModifiers(
-        event.modifierFlags.subtracting([.control, .command])
-      )
+    unmarkText()
 
-      text.withCString { cstr in
-        var input = ghostty_input_key_s()
-        input.action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
-        input.mods = mods
-        input.consumed_mods = consumedMods
-        input.keycode = UInt32(key.rawValue)
-        input.text = cstr
-        input.unshifted_codepoint = unshifted
-        input.composing = false
-        _ = ghostty_surface_key(surface, input)
-      }
-    } else {
-      let len = text.lengthOfBytes(using: .utf8)
-      ghostty_surface_text(surface, text, UInt(len))
+    if keyTextAccumulator != nil {
+      keyTextAccumulator!.append(text)
+      return
     }
+
+    guard let surface else { return }
+    let len = text.lengthOfBytes(using: .utf8)
+    ghostty_surface_text(surface, text, UInt(len))
   }
 
   public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
     guard let surface else { return }
-    keyEventHandled = true
 
     if let s = string as? NSAttributedString {
       markedTextStorage.setAttributedString(s)
@@ -127,20 +104,5 @@ extension TerminalView: NSTextInputClient {
     0
   }
 
-  override public func doCommand(by selector: Selector) {
-    guard let surface, let event = currentKeyEvent else { return }
-    keyEventHandled = true
-
-    let key = translateKeyCode(event.keyCode)
-    let rawMods = translateModifiers(event.modifierFlags)
-    let mods = ghostty_surface_key_translation_mods(surface, rawMods)
-
-    var input = ghostty_input_key_s()
-    input.action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
-    input.mods = mods
-    input.consumed_mods = GHOSTTY_MODS_NONE
-    input.keycode = UInt32(key.rawValue)
-    input.composing = false
-    _ = ghostty_surface_key(surface, input)
-  }
+  override public func doCommand(by selector: Selector) {}
 }

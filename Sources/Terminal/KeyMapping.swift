@@ -130,6 +130,24 @@ func translateKeyCode(_ keyCode: UInt16) -> ghostty_input_key_e { // swiftlint:d
   }
 }
 
+extension NSEvent {
+  var ghosttyCharacters: String? {
+    guard let characters else { return nil }
+
+    if characters.count == 1,
+       let scalar = characters.unicodeScalars.first {
+      if scalar.value < 0x20 {
+        return self.characters(byApplyingModifiers: modifierFlags.subtracting(.control))
+      }
+      if scalar.value >= 0xF700, scalar.value <= 0xF8FF {
+        return nil
+      }
+    }
+
+    return characters
+  }
+}
+
 /// macOS の修飾キーフラグを libghostty の修飾キービットマスクに変換する。
 /// - Parameter flags: `NSEvent.modifierFlags` の値。
 /// - Returns: 対応する `ghostty_input_mods_e`。

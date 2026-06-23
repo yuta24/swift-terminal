@@ -27,8 +27,9 @@ public class TerminalView: NSView {
   var markedSelectedRange: NSRange = .init(location: NSNotFound, length: 0)
   /// keyDown で処理中のイベントを保持する。
   var currentKeyEvent: NSEvent?
-  /// interpretKeyEvents のコールバックで処理されたかを追跡する。
-  var keyEventHandled = false
+  /// interpretKeyEvents 中に insertText で蓄積されたテキスト。
+  /// nil でなければ keyDown 処理中であることを示す。
+  var keyTextAccumulator: [String]?
 
   override public var isFlipped: Bool {
     true
