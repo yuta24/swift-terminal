@@ -1,0 +1,138 @@
+import AppKit
+import GhosttyKit
+
+// MARK: - Action Dispatch
+
+extension GhosttyApp {
+  /// libghostty から受信したアクションをディスパッチする。
+  /// - Returns: アクションが処理された場合は `true`。
+  static func handleAction( // swiftlint:disable:this function_body_length
+    _ target: ghostty_target_s,
+    _ action: ghostty_action_s
+  ) -> Bool {
+    switch action.tag {
+    case GHOSTTY_ACTION_RENDER:
+      withSurfaceView(target) { $0.render() }
+      return true
+    case GHOSTTY_ACTION_SET_TITLE:
+      withSurfaceView(target) { view in
+        if let cstr = action.action.set_title.title {
+          let title = String(cString: cstr)
+          DispatchQueue.main.async { @Sendable in
+            view.onTitleChange?(title)
+          }
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_START_SEARCH:
+      withSurfaceView(target) { view in
+        let needle: String? = if let cstr = action.action.start_search.needle {
+          String(cString: cstr)
+        } else {
+          nil
+        }
+        DispatchQueue.main.async { @Sendable in
+          view.startSearch(needle: needle)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_END_SEARCH:
+      withSurfaceView(target) { view in
+        DispatchQueue.main.async { @Sendable in
+          view.endSearch()
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_SEARCH_TOTAL:
+      withSurfaceView(target) { view in
+        let total: Int? =
+          action.action.search_total.total >= 0
+            ? Int(action.action.search_total.total) : nil
+        DispatchQueue.main.async { @Sendable in
+          view.updateSearchTotal(total)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_SEARCH_SELECTED:
+      withSurfaceView(target) { view in
+        let selected: Int? =
+          action.action.search_selected.selected >= 0
+            ? Int(action.action.search_selected.selected) : nil
+        DispatchQueue.main.async { @Sendable in
+          view.updateSearchSelected(selected)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_MOUSE_SHAPE:
+      withSurfaceView(target) { view in
+        let shape = action.action.mouse_shape
+        DispatchQueue.main.async { @Sendable in
+          view.setCursorShape(shape)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_MOUSE_OVER_LINK:
+      withSurfaceView(target) { view in
+        let link = action.action.mouse_over_link
+        let url: String? = if link.len > 0, let ptr = link.url {
+          String(data: Data(bytes: ptr, count: link.len), encoding: .utf8)
+        } else {
+          nil
+        }
+        DispatchQueue.main.async { @Sendable in
+          view.onHoverUrlChange?(url)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_OPEN_URL:
+      withSurfaceView(target) { view in
+        let v = action.action.open_url
+        guard let cstr = v.url, v.len > 0,
+              let urlString = String(
+                data: Data(bytes: cstr, count: Int(v.len)), encoding: .utf8
+              ) else { return }
+        DispatchQueue.main.async { @Sendable in
+          view.openUrl(urlString)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_COLOR_CHANGE:
+      withSurfaceView(target) { view in
+        let change = action.action.color_change
+        guard change.kind == GHOSTTY_ACTION_COLOR_KIND_BACKGROUND else { return }
+        let r = CGFloat(change.r) / 255
+        let g = CGFloat(change.g) / 255
+        let b = CGFloat(change.b) / 255
+        DispatchQueue.main.async { @Sendable in
+          view.updateBackgroundColor(r: r, g: g, b: b)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_RING_BELL:
+      withSurfaceView(target) { view in
+        DispatchQueue.main.async { @Sendable in
+          NSSound.beep()
+          view.onBell?()
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_CELL_SIZE,
+         GHOSTTY_ACTION_MOUSE_VISIBILITY,
+         GHOSTTY_ACTION_SCROLLBAR,
+         GHOSTTY_ACTION_SIZE_LIMIT,
+         GHOSTTY_ACTION_INITIAL_SIZE,
+         GHOSTTY_ACTION_RENDERER_HEALTH:
+      return true
+    default:
+      return false
+    }
+  }
+
+  /// ターゲットからサーフェスに紐づく ``TerminalView`` を取得し、クロージャに渡す。
+  static func withSurfaceView(_ target: ghostty_target_s, _ body: (TerminalView) -> Void) {
+    guard target.tag == GHOSTTY_TARGET_SURFACE,
+          let surface = target.target.surface,
+          let ud = ghostty_surface_userdata(surface) else { return }
+    body(Unmanaged<TerminalView>.fromOpaque(ud).takeUnretainedValue())
+  }
+}
