@@ -1,3 +1,4 @@
+import GhosttyKit
 import SwiftUI
 import Terminal
 
@@ -60,6 +61,26 @@ import Terminal
           focusedWindowModel?.selectPrevious()
         }
         .keyboardShortcut("[", modifiers: [.command, .shift])
+
+        Divider()
+
+        Button("Split Right") {
+          if let model = focusedWindowModel,
+             let sessionID = model.selectedSessionID {
+            let leafID = model.focusedLeafIDs[sessionID] ?? sessionID
+            model.splitLeaf(leafID, direction: GHOSTTY_SPLIT_DIRECTION_RIGHT)
+          }
+        }
+        .keyboardShortcut("d", modifiers: .command)
+
+        Button("Split Down") {
+          if let model = focusedWindowModel,
+             let sessionID = model.selectedSessionID {
+            let leafID = model.focusedLeafIDs[sessionID] ?? sessionID
+            model.splitLeaf(leafID, direction: GHOSTTY_SPLIT_DIRECTION_DOWN)
+          }
+        }
+        .keyboardShortcut("d", modifiers: [.command, .shift])
       }
       CommandGroup(replacing: .pasteboard) {
         Button("Copy") {

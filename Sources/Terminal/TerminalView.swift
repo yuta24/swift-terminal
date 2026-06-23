@@ -23,6 +23,14 @@ public class TerminalView: NSView {
   nonisolated(unsafe) public var onHoverUrlChange: ((String?) -> Void)?
   /// ターミナルベルが鳴ったときに呼ばれるコールバック。
   nonisolated(unsafe) public var onBell: (() -> Void)?
+  /// 新しいスプリットが要求されたときのコールバック。
+  nonisolated(unsafe) public var onNewSplit:
+    ((ghostty_action_split_direction_e) -> Void)?
+  /// スプリットフォーカス移動が要求されたときのコールバック。
+  nonisolated(unsafe) public var onGotoSplit:
+    ((ghostty_action_goto_split_e) -> Void)?
+  /// ビューが first responder になったときのコールバック。
+  nonisolated(unsafe) public var onBecomeFirstResponder: (() -> Void)?
 
   lazy var searchController = SearchController(terminalView: self)
 
@@ -151,6 +159,7 @@ public class TerminalView: NSView {
     let result = super.becomeFirstResponder()
     if result {
       applyResolvedFocus()
+      onBecomeFirstResponder?()
     }
     return result
   }
@@ -174,25 +183,6 @@ public class TerminalView: NSView {
   public func setFocus(_ focused: Bool) {
     wantsSurfaceFocus = focused
     applyResolvedFocus()
-  }
-
-  // MARK: - Cursor
-
-  override public func resetCursorRects() {
-    addCursorRect(bounds, cursor: currentCursor)
-  }
-
-  // MARK: - Rendering
-
-  /// libghostty のサーフェスを描画する。レンダーコールバックから呼び出される。
-  nonisolated func render() {
-    surfaceLock.lock()
-    guard let surface else {
-      surfaceLock.unlock()
-      return
-    }
-    ghostty_surface_draw(surface)
-    surfaceLock.unlock()
   }
 
   // MARK: - Private

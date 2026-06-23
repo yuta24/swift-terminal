@@ -108,6 +108,22 @@ extension GhosttyApp {
         }
       }
       return true
+    case GHOSTTY_ACTION_NEW_SPLIT:
+      withSurfaceView(target) { view in
+        let direction = action.action.new_split
+        DispatchQueue.main.async { @Sendable in
+          view.onNewSplit?(direction)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_GOTO_SPLIT:
+      withSurfaceView(target) { view in
+        let direction = action.action.goto_split
+        DispatchQueue.main.async { @Sendable in
+          view.onGotoSplit?(direction)
+        }
+      }
+      return true
     case GHOSTTY_ACTION_RING_BELL:
       withSurfaceView(target) { view in
         DispatchQueue.main.async { @Sendable in

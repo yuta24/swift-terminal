@@ -1,9 +1,11 @@
 import Foundation
+import GhosttyKit
 
 /// 単一ウィンドウ内のタブ（セッション）群を管理するモデル。
 ///
 /// セッションの追加・削除・選択・並び替えを行い、
 /// ``AppCoordinator`` を介したウィンドウ間転送にも対応する。
+/// 各セッション内のペイン分割ツリーも管理する。
 @Observable
 final class WindowModel: Identifiable {
   /// ウィンドウの一意な識別子。
@@ -16,6 +18,10 @@ final class WindowModel: Identifiable {
   var hoverUrl: String?
   /// ベルが鳴った未確認セッションの ID。
   private(set) var bellSessionIDs: Set<UUID> = []
+  /// セッションごとのスプリットツリー。未分割セッションはエントリなし。
+  private(set) var splitTrees: [UUID: SplitNode] = [:]
+  /// セッションごとのフォーカス中リーフ ID。
+  private(set) var focusedLeafIDs: [UUID: UUID] = [:]
   private var sessionNumber = 0
 
   /// ウィンドウモデルを作成し、初期セッションを1つ追加する。
@@ -44,13 +50,19 @@ final class WindowModel: Identifiable {
     bellSessionIDs.remove(id)
   }
 
-  /// 指定されたセッションにベルマークを付与する。
+  /// 指定されたセッション（またはリーフ）にベルマークを付与する。
   /// 現在選択中のセッションには付与しない。
-  func markBell(for sessionID: UUID) {
-    guard sessionID != selectedSessionID,
-          sessions.contains(where: { $0.id == sessionID })
-    else { return }
-    bellSessionIDs.insert(sessionID)
+  func markBell(for leafOrSessionID: UUID) {
+    let resolvedID: UUID
+    if sessions.contains(where: { $0.id == leafOrSessionID }) {
+      resolvedID = leafOrSessionID
+    } else if let sid = sessionID(forLeaf: leafOrSessionID) {
+      resolvedID = sid
+    } else {
+      return
+    }
+    guard resolvedID != selectedSessionID else { return }
+    bellSessionIDs.insert(resolvedID)
   }
 
   /// 新しいセッションを追加し、選択状態にする。
@@ -67,6 +79,8 @@ final class WindowModel: Identifiable {
     guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
     sessions.remove(at: index)
     bellSessionIDs.remove(id)
+    splitTrees.removeValue(forKey: id)
+    focusedLeafIDs.removeValue(forKey: id)
     fixupSelection(afterRemovalOf: id, at: index)
   }
 
@@ -85,11 +99,20 @@ final class WindowModel: Identifiable {
   }
 
   /// セッションのタイトルを更新する。
-  /// - Parameters:
-  ///   - title: 新しいタイトル。
-  ///   - sessionID: 対象セッションの ID。
-  func updateTitle(_ title: String, for sessionID: UUID) {
-    guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+  /// リーフ ID が渡された場合はセッション ID に解決する。
+  /// フォーカス中のリーフからのみタイトルを反映する。
+  func updateTitle(_ title: String, for leafOrSessionID: UUID) {
+    let resolvedID: UUID
+    if sessions.contains(where: { $0.id == leafOrSessionID }) {
+      resolvedID = leafOrSessionID
+    } else if let sid = sessionID(forLeaf: leafOrSessionID) {
+      resolvedID = sid
+    } else {
+      return
+    }
+    let focusedLeaf = focusedLeafIDs[resolvedID] ?? resolvedID
+    guard leafOrSessionID == focusedLeaf || leafOrSessionID == resolvedID else { return }
+    guard let index = sessions.firstIndex(where: { $0.id == resolvedID }) else { return }
     sessions[index].title = title
   }
 
@@ -113,6 +136,8 @@ final class WindowModel: Identifiable {
     guard let index = sessions.firstIndex(where: { $0.id == id }) else { return nil }
     let session = sessions.remove(at: index)
     bellSessionIDs.remove(id)
+    splitTrees.removeValue(forKey: id)
+    focusedLeafIDs.removeValue(forKey: id)
     fixupSelection(afterRemovalOf: id, at: index)
     return session
   }
@@ -135,5 +160,106 @@ final class WindowModel: Identifiable {
     } else {
       selectSession(sessions[min(removedIndex, sessions.count - 1)].id)
     }
+  }
+}
+
+// MARK: - Split Operations
+
+extension WindowModel {
+  /// リーフを指定方向に分割する。
+  func splitLeaf(_ leafID: UUID, direction: ghostty_action_split_direction_e) {
+    guard let sessionID = sessionID(forLeaf: leafID) else { return }
+
+    let splitDirection: SplitNode.Direction
+    let placeNewRight: Bool
+    switch direction {
+    case GHOSTTY_SPLIT_DIRECTION_RIGHT:
+      splitDirection = .horizontal
+      placeNewRight = true
+    case GHOSTTY_SPLIT_DIRECTION_DOWN:
+      splitDirection = .vertical
+      placeNewRight = true
+    case GHOSTTY_SPLIT_DIRECTION_LEFT:
+      splitDirection = .horizontal
+      placeNewRight = false
+    case GHOSTTY_SPLIT_DIRECTION_UP:
+      splitDirection = .vertical
+      placeNewRight = false
+    default:
+      splitDirection = .horizontal
+      placeNewRight = true
+    }
+
+    let newID = UUID()
+    let currentTree = splitTrees[sessionID] ?? .leaf(id: sessionID)
+    splitTrees[sessionID] = currentTree.inserting(
+      newID: newID, at: leafID,
+      direction: splitDirection, placeNewRight: placeNewRight
+    )
+    focusedLeafIDs[sessionID] = newID
+  }
+
+  /// スプリット内のフォーカスを移動する。
+  func gotoSplit(from leafID: UUID, direction: ghostty_action_goto_split_e) {
+    guard let sessionID = sessionID(forLeaf: leafID) else { return }
+    let tree = splitTrees[sessionID] ?? .leaf(id: sessionID)
+
+    let targetID: UUID? = switch direction {
+    case GHOSTTY_GOTO_SPLIT_NEXT:
+      tree.nextLeaf(after: leafID)
+    case GHOSTTY_GOTO_SPLIT_PREVIOUS:
+      tree.previousLeaf(before: leafID)
+    default:
+      tree.nextLeaf(after: leafID)
+    }
+    if let targetID {
+      focusedLeafIDs[sessionID] = targetID
+    }
+  }
+
+  /// スプリット内のリーフを閉じる。最後のリーフならセッションごと閉じる。
+  func closeSplitLeaf(_ leafID: UUID) {
+    guard let sessionID = sessionID(forLeaf: leafID) else {
+      closeSession(leafID)
+      return
+    }
+
+    guard let tree = splitTrees[sessionID] else {
+      closeSession(sessionID)
+      return
+    }
+
+    guard let newTree = tree.removing(leafID) else {
+      splitTrees.removeValue(forKey: sessionID)
+      focusedLeafIDs.removeValue(forKey: sessionID)
+      closeSession(sessionID)
+      return
+    }
+
+    splitTrees[sessionID] = newTree
+    if focusedLeafIDs[sessionID] == leafID {
+      focusedLeafIDs[sessionID] = newTree.allLeafIDs.first
+    }
+  }
+
+  /// フォーカス中のリーフを設定する。
+  func setFocusedLeaf(_ leafID: UUID, for sessionID: UUID) {
+    focusedLeafIDs[sessionID] = leafID
+  }
+
+  /// ディバイダーリサイズによるスプリットツリーの更新を反映する。
+  func updateSplitTree(_ tree: SplitNode, for sessionID: UUID) {
+    splitTrees[sessionID] = tree
+  }
+
+  /// リーフ ID からそれを含むセッション ID を検索する。
+  private func sessionID(forLeaf leafID: UUID) -> UUID? {
+    if sessions.contains(where: { $0.id == leafID }) {
+      return leafID
+    }
+    for (sessionID, tree) in splitTrees where tree.contains(leafID) {
+      return sessionID
+    }
+    return nil
   }
 }

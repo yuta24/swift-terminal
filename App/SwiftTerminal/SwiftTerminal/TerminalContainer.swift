@@ -1,3 +1,4 @@
+import GhosttyKit
 import SwiftUI
 import Terminal
 
@@ -6,15 +7,13 @@ import Terminal
 /// ``WindowModel`` のセッション状態に応じて ``TerminalView`` の
 /// 生成・表示切替・破棄を行う。
 struct TerminalContainerRepresentable: NSViewRepresentable {
-  /// 対象ウィンドウのモデル。
   let model: WindowModel
-  /// アプリケーションコーディネーター。
   let coordinator: AppCoordinator
 
   func makeNSView(context: Context) -> TerminalContainerView {
     let container = TerminalContainerView()
-    container.onSessionClose = { [weak model] id in
-      model?.closeSession(id)
+    container.onLeafClose = { [weak model] leafID in
+      model?.closeSplitLeaf(leafID)
     }
     container.onTitleUpdate = { [weak model] title, sessionID in
       model?.updateTitle(title, for: sessionID)
@@ -25,6 +24,18 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
     container.onBell = { [weak model] sessionID in
       model?.markBell(for: sessionID)
     }
+    container.onNewSplit = { [weak model] leafID, direction in
+      model?.splitLeaf(leafID, direction: direction)
+    }
+    container.onGotoSplit = { [weak model] leafID, direction in
+      model?.gotoSplit(from: leafID, direction: direction)
+    }
+    container.onTreeUpdate = { [weak model] sessionID, updatedTree in
+      model?.updateSplitTree(updatedTree, for: sessionID)
+    }
+    container.onFocusChange = { [weak model] sessionID, leafID in
+      model?.setFocusedLeaf(leafID, for: sessionID)
+    }
     coordinator.registerContainer(container, for: model.id)
     return container
   }
@@ -33,6 +44,8 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
     container.update(
       sessions: model.sessions,
       selectedID: model.selectedSessionID,
+      splitTrees: model.splitTrees,
+      focusedLeafIDs: model.focusedLeafIDs,
       consumePending: { coordinator.consumePendingTransfer(for: $0) }
     )
   }
@@ -42,130 +55,115 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
   }
 }
 
-/// 複数の ``TerminalView`` を管理し、選択されたタブのみを表示するコンテナ。
-///
-/// セッション ID ごとに ``TerminalView`` を保持し、セッションの追加・削除・
-/// 選択切替・ウィンドウ間転送に対応する。
+/// 複数のタブ（セッション）を管理し、選択タブの SplitContainerView を表示するコンテナ。
 class TerminalContainerView: NSView {
-  private var terminalViews: [UUID: TerminalView] = [:]
+  private var splitContainers: [UUID: SplitContainerView] = [:]
   private var detachedIDs: Set<UUID> = []
   private var currentSelectedID: UUID?
-  /// セッションが閉じられたときのコールバック。
-  var onSessionClose: ((UUID) -> Void)?
-  /// セッションのタイトルが更新されたときのコールバック。
-  var onTitleUpdate: ((String, UUID) -> Void)?
-  /// ホバー URL が変更されたときのコールバック。
-  var onHoverUrlUpdate: ((String?) -> Void)?
-  /// ベルが鳴ったときのコールバック。セッション ID を渡す。
-  var onBell: ((UUID) -> Void)?
 
-  /// セッション一覧と選択状態に基づいてビューを同期する。
-  ///
-  /// 不要になったビューの破棄、新規セッション用ビューの生成、
-  /// 選択タブの表示切替を行う。
-  /// - Parameters:
-  ///   - sessions: 現在のセッション一覧。
-  ///   - selectedID: 選択されているセッションの ID。
-  ///   - consumePending: 転送中のビューを取得するクロージャ。
+  var onLeafClose: ((UUID) -> Void)?
+  var onTitleUpdate: ((String, UUID) -> Void)?
+  var onHoverUrlUpdate: ((String?) -> Void)?
+  var onBell: ((UUID) -> Void)?
+  var onNewSplit: ((UUID, ghostty_action_split_direction_e) -> Void)?
+  var onGotoSplit: ((UUID, ghostty_action_goto_split_e) -> Void)?
+  var onTreeUpdate: ((UUID, SplitNode) -> Void)?
+  var onFocusChange: ((UUID, UUID) -> Void)?
+
   func update(
     sessions: [TerminalSession],
     selectedID: UUID?,
+    splitTrees: [UUID: SplitNode],
+    focusedLeafIDs: [UUID: UUID],
     consumePending: ((UUID) -> TerminalView?)? = nil
   ) {
     let sessionIDs = Set(sessions.map(\.id))
 
-    for id in terminalViews.keys where !sessionIDs.contains(id) {
+    for id in splitContainers.keys where !sessionIDs.contains(id) {
       if detachedIDs.contains(id) {
-        terminalViews.removeValue(forKey: id)
+        splitContainers.removeValue(forKey: id)
         detachedIDs.remove(id)
         continue
       }
-      terminalViews[id]?.teardown()
-      terminalViews[id]?.removeFromSuperview()
-      terminalViews.removeValue(forKey: id)
+      splitContainers[id]?.teardownAll()
+      splitContainers[id]?.removeFromSuperview()
+      splitContainers.removeValue(forKey: id)
     }
 
-    for session in sessions where terminalViews[session.id] == nil {
-      if let existingView = consumePending?(session.id) {
-        adoptView(existingView, for: session.id)
+    for session in sessions where splitContainers[session.id] == nil {
+      let sc = SplitContainerView(frame: bounds)
+      sc.autoresizingMask = [.width, .height]
+      wireCallbacks(sc, sessionID: session.id)
+      splitContainers[session.id] = sc
+    }
+
+    for (sessionID, sc) in splitContainers {
+      let isSelected = sessionID == selectedID
+      let node = splitTrees[sessionID] ?? .leaf(id: sessionID)
+      let focusedID = focusedLeafIDs[sessionID] ?? sessionID
+
+      if isSelected {
+        if sc.superview !== self {
+          addSubview(sc)
+          sc.frame = bounds
+        }
+        sc.isHidden = false
+        sc.update(node: node, focusedID: focusedID, consumePending: consumePending)
       } else {
-        let view = TerminalView(frame: bounds)
-        view.autoresizingMask = [.width, .height]
-        let sessionID = session.id
-        view.onClose = { [weak self] in
-          self?.onSessionClose?(sessionID)
-        }
-        view.onTitleChange = { [weak self] title in
-          self?.onTitleUpdate?(title, sessionID)
-        }
-        view.onHoverUrlChange = { [weak self] url in
-          self?.onHoverUrlUpdate?(url)
-        }
-        view.onBell = { [weak self] in
-          self?.onBell?(sessionID)
-        }
-        addSubview(view)
-        terminalViews[session.id] = view
+        sc.isHidden = true
+        sc.update(node: node, focusedID: nil, consumePending: consumePending)
+        sc.setAllOccluded(true)
       }
-    }
-
-    for (id, view) in terminalViews {
-      let hidden = id != selectedID
-      view.isHidden = hidden
-      view.setOccluded(hidden)
-      view.setFocus(id == selectedID)
     }
 
     if selectedID != currentSelectedID {
       currentSelectedID = selectedID
       onHoverUrlUpdate?(nil)
-      if let selectedID, let selectedView = terminalViews[selectedID] {
-        DispatchQueue.main.async { [weak self] in
-          guard let window = self?.window, selectedView.window === window else { return }
-          window.makeFirstResponder(selectedView)
-        }
-      }
     }
   }
 
-  /// すべてのターミナルビューを破棄してクリーンアップする。
   func teardownAll() {
-    for (_, view) in terminalViews {
-      view.teardown()
-      view.removeFromSuperview()
+    for (_, sc) in splitContainers {
+      sc.teardownAll()
+      sc.removeFromSuperview()
     }
-    terminalViews.removeAll()
+    splitContainers.removeAll()
   }
 
-  /// 指定セッションのビューを分離して返す。ウィンドウ間転送に使用。
-  /// - Parameter sessionID: 分離するセッションの ID。
-  /// - Returns: 分離された ``TerminalView``。見つからない場合は `nil`。
   func detachView(for sessionID: UUID) -> TerminalView? {
-    guard let view = terminalViews.removeValue(forKey: sessionID) else { return nil }
+    guard let sc = splitContainers[sessionID] else { return nil }
     detachedIDs.insert(sessionID)
-    view.setOccluded(true)
-    view.removeFromSuperview()
+    let view = sc.detachView(for: sessionID)
+    sc.teardownAll()
+    sc.removeFromSuperview()
+    splitContainers.removeValue(forKey: sessionID)
     return view
   }
 
-  /// 転送されたビューをこのコンテナに取り込む。
-  private func adoptView(_ view: TerminalView, for sessionID: UUID) {
-    view.frame = bounds
-    view.autoresizingMask = [.width, .height]
-    let sid = sessionID
-    view.onClose = { [weak self] in
-      self?.onSessionClose?(sid)
+  private func wireCallbacks(_ sc: SplitContainerView, sessionID: UUID) {
+    sc.onSessionClose = { [weak self] leafID in
+      self?.onLeafClose?(leafID)
     }
-    view.onTitleChange = { [weak self] title in
-      self?.onTitleUpdate?(title, sid)
+    sc.onTitleUpdate = { [weak self] title, leafID in
+      self?.onTitleUpdate?(title, leafID)
     }
-    view.onHoverUrlChange = { [weak self] url in
+    sc.onHoverUrlUpdate = { [weak self] url in
       self?.onHoverUrlUpdate?(url)
     }
-    view.onBell = { [weak self] in
-      self?.onBell?(sid)
+    sc.onBell = { [weak self] leafID in
+      self?.onBell?(leafID)
     }
-    addSubview(view)
-    terminalViews[sessionID] = view
+    sc.onNewSplit = { [weak self] leafID, direction in
+      self?.onNewSplit?(leafID, direction)
+    }
+    sc.onGotoSplit = { [weak self] leafID, direction in
+      self?.onGotoSplit?(leafID, direction)
+    }
+    sc.onTreeUpdate = { [weak self] updatedTree in
+      self?.onTreeUpdate?(sessionID, updatedTree)
+    }
+    sc.onFocusChange = { [weak self] leafID in
+      self?.onFocusChange?(sessionID, leafID)
+    }
   }
 }
