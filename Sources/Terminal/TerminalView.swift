@@ -88,7 +88,10 @@ public class TerminalView: NSView {
   override public func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     guard window != nil, surface == nil else { return }
-    createSurface()
+    DispatchQueue.main.async { [weak self] in
+      guard let self, window != nil, surface == nil else { return }
+      createSurface()
+    }
   }
 
   override public func setFrameSize(_ newSize: NSSize) {
@@ -169,6 +172,15 @@ public class TerminalView: NSView {
     let newSurface = ghostty_surface_new(app, &config)
     if let newSurface {
       surface = newSurface
+
+      let scale = window.backingScaleFactor
+      (layer as? CAMetalLayer)?.contentsScale = scale
+      ghostty_surface_set_content_scale(newSurface, scale, scale)
+      ghostty_surface_set_size(
+        newSurface,
+        UInt32(bounds.width * scale),
+        UInt32(bounds.height * scale)
+      )
       ghostty_surface_set_focus(newSurface, window.isKeyWindow)
     } else {
       retainedSelf.release()
