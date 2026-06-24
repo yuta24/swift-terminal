@@ -27,6 +27,7 @@ public final class GhosttyApp: @unchecked Sendable {
       return
     }
     ghostty_config_load_default_files(config)
+    Self.loadBuiltinConfig(config)
     ghostty_config_finalize(config)
     defer { ghostty_config_free(config) }
 
@@ -112,6 +113,20 @@ public final class GhosttyApp: @unchecked Sendable {
     }
 
     ghostty_app_update_config(app, config)
+  }
+
+  /// アプリ組み込みのデフォルト設定を config に読み込む。
+  private static func loadBuiltinConfig(_ config: ghostty_config_t) {
+    let tempDir = FileManager.default.temporaryDirectory
+    let tempFile = tempDir.appendingPathComponent("swiftterminal-builtin-config")
+    let lines = "desktop-notifications = true"
+    do {
+      try lines.write(to: tempFile, atomically: true, encoding: .utf8)
+      tempFile.path.withCString { path in
+        ghostty_config_load_file(config, path)
+      }
+      try? FileManager.default.removeItem(at: tempFile)
+    } catch {}
   }
 
   /// SPM バンドル内の ghostty リソースパスを `GHOSTTY_RESOURCES_DIR` に設定する。

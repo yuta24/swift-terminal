@@ -1,6 +1,7 @@
 import GhosttyKit
 import SwiftUI
 import Terminal
+import UserNotifications
 
 /// SwiftTerminal アプリケーションのエントリポイント。
 ///
@@ -36,9 +37,7 @@ import Terminal
           if !didHandleLaunch {
             didHandleLaunch = true
             settings.applyToGhostty()
-            if settings.notifyAfterSeconds != nil {
-              CommandNotifier.requestPermission()
-            }
+            CommandNotifier.requestPermission()
             coordinator.sessionPersistenceEnabled = settings.restoreSession
             let coord = coordinator
             let sett = settings
@@ -223,11 +222,22 @@ import Terminal
 }
 
 /// アプリケーション終了時にウィンドウ閉鎖前の状態を保存するデリゲート。
-class AppDelegate: NSObject, NSApplicationDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
   var onTerminate: (() -> Void)?
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    UNUserNotificationCenter.current().delegate = self
+  }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     onTerminate?()
     return .terminateNow
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification
+  ) async -> UNNotificationPresentationOptions {
+    [.banner, .sound]
   }
 }

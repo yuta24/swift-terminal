@@ -35,6 +35,9 @@ public class TerminalView: NSView { // swiftlint:disable:this type_body_length
   /// コマンドが完了したときに呼ばれるコールバック（OSC 133）。
   nonisolated(unsafe) public var onCommandFinished:
     ((Int16, UInt64) -> Void)?
+  /// デスクトップ通知が要求されたときに呼ばれるコールバック（OSC 9 / OSC 777）。
+  nonisolated(unsafe) public var onDesktopNotification:
+    ((String, String) -> Void)?
   /// ビューが first responder になったときのコールバック。
   nonisolated(unsafe) public var onBecomeFirstResponder: (() -> Void)?
   /// libghostty の設定が変更されたときに呼ばれるコールバック。

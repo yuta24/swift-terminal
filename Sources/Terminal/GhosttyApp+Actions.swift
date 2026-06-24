@@ -150,6 +150,16 @@ extension GhosttyApp {
         }
       }
       return true
+    case GHOSTTY_ACTION_DESKTOP_NOTIFICATION:
+      withSurfaceView(target) { view in
+        let notif = action.action.desktop_notification
+        let title = notif.title.map { String(cString: $0) } ?? ""
+        let body = notif.body.map { String(cString: $0) } ?? ""
+        DispatchQueue.main.async { @Sendable in
+          view.onDesktopNotification?(title, body)
+        }
+      }
+      return true
     case GHOSTTY_ACTION_PROMPT_TITLE:
       return true
     case GHOSTTY_ACTION_CONFIG_CHANGE:

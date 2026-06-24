@@ -50,6 +50,9 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
         threshold: settings?.notifyAfterSeconds
       )
     }
+    container.onDesktopNotification = { title, body, _ in
+      CommandNotifier.sendDesktopNotification(title: title, body: body)
+    }
     coordinator.registerContainer(container, for: model.id)
     return container
   }
@@ -86,6 +89,7 @@ class TerminalContainerView: NSView {
   var onFocusChange: ((UUID, UUID) -> Void)?
   var onPwdChange: ((String, UUID) -> Void)?
   var onCommandFinished: ((Int16, UInt64, UUID) -> Void)?
+  var onDesktopNotification: ((String, String, UUID) -> Void)?
 
   func update(
     sessions: [TerminalSession],
@@ -206,6 +210,9 @@ class TerminalContainerView: NSView {
     }
     sc.onCommandFinished = { [weak self] exitCode, duration, leafID in
       self?.onCommandFinished?(exitCode, duration, leafID)
+    }
+    sc.onDesktopNotification = { [weak self] title, body, leafID in
+      self?.onDesktopNotification?(title, body, leafID)
     }
   }
 }

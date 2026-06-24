@@ -122,7 +122,7 @@ final class AppSettings {
   }
 
   private func ghosttyConfigLines() -> [String] {
-    var lines: [String] = []
+    var lines = ["desktop-notifications = true"]
     if !fontFamily.isEmpty {
       // font-family は RepeatableString のため、空文字列でリセットしてから設定する
       lines.append("font-family = ")

@@ -27,6 +27,7 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
   var onFocusChange: ((UUID) -> Void)?
   var onPwdChange: ((String, UUID) -> Void)?
   var onCommandFinished: ((Int16, UInt64, UUID) -> Void)?
+  var onDesktopNotification: ((String, String, UUID) -> Void)?
   /// プログラム的な makeFirstResponder による再帰的なフォーカス更新を防ぐフラグ。
   private var isApplyingFocus = false
 
@@ -321,6 +322,9 @@ extension SplitContainerView {
     }
     view.onCommandFinished = { [weak self] exitCode, duration in
       self?.onCommandFinished?(exitCode, duration, leafID)
+    }
+    view.onDesktopNotification = { [weak self] title, body in
+      self?.onDesktopNotification?(title, body, leafID)
     }
     view.onBecomeFirstResponder = { [weak self] in
       guard let self, !self.isApplyingFocus else { return }

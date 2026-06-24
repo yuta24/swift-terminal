@@ -42,6 +42,20 @@ enum CommandNotifier {
     UNUserNotificationCenter.current().add(request)
   }
 
+  static func sendDesktopNotification(title: String, body: String) {
+    let content = UNMutableNotificationContent()
+    content.title = title.isEmpty ? "SwiftTerminal" : title
+    content.body = body
+    content.sound = .default
+
+    let request = UNNotificationRequest(
+      identifier: UUID().uuidString,
+      content: content,
+      trigger: nil
+    )
+    UNUserNotificationCenter.current().add(request)
+  }
+
   private static func formatDuration(_ seconds: Double) -> String {
     if seconds < 60 {
       return "\(Int(seconds))s"
