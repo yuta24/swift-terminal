@@ -18,4 +18,6 @@ struct WindowSnapshot: Codable {
   var splitTrees: [UUID: SplitNode]
   var focusedLeafIDs: [UUID: UUID]
   var sessionNumber: Int
+  /// リーフごとの作業ディレクトリ。
+  var workingDirectories: [UUID: String]?
 }

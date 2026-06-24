@@ -42,6 +42,7 @@ final class WindowModel: Identifiable {
     selectedSessionID = snapshot.selectedSessionID
     splitTrees = snapshot.splitTrees
     focusedLeafIDs = snapshot.focusedLeafIDs
+    leafWorkingDirectories = snapshot.workingDirectories ?? [:]
     sessionNumber = snapshot.sessionNumber
   }
 
@@ -324,7 +325,7 @@ extension WindowModel {
   }
 
   /// 現在の状態からスナップショットを生成する。
-  func snapshot(frame: CGRect? = nil) -> WindowSnapshot {
+  func snapshot(frame: CGRect? = nil, workingDirectories: [UUID: String] = [:]) -> WindowSnapshot {
     WindowSnapshot(
       id: id,
       frame: frame,
@@ -332,7 +333,8 @@ extension WindowModel {
       selectedSessionID: selectedSessionID,
       splitTrees: splitTrees,
       focusedLeafIDs: focusedLeafIDs,
-      sessionNumber: sessionNumber
+      sessionNumber: sessionNumber,
+      workingDirectories: workingDirectories.isEmpty ? nil : workingDirectories
     )
   }
 

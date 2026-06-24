@@ -52,7 +52,8 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
       selectedID: model.selectedSessionID,
       splitTrees: model.splitTrees,
       focusedLeafIDs: model.focusedLeafIDs,
-      consumePending: { coordinator.consumePendingTransfer(for: $0) }
+      consumePending: { coordinator.consumePendingTransfer(for: $0) },
+      workingDirectories: model.leafWorkingDirectories
     )
   }
 
@@ -83,7 +84,8 @@ class TerminalContainerView: NSView {
     selectedID: UUID?,
     splitTrees: [UUID: SplitNode],
     focusedLeafIDs: [UUID: UUID],
-    consumePending: ((UUID) -> TerminalView?)? = nil
+    consumePending: ((UUID) -> TerminalView?)? = nil,
+    workingDirectories: [UUID: String] = [:]
   ) {
     let sessionIDs = Set(sessions.map(\.id))
 
@@ -116,10 +118,15 @@ class TerminalContainerView: NSView {
           sc.frame = bounds
         }
         sc.isHidden = false
-        sc.update(node: node, focusedID: focusedID, consumePending: consumePending)
+        sc.update(
+          node: node,
+          focusedID: focusedID,
+          consumePending: consumePending,
+          workingDirectories: workingDirectories
+        )
       } else {
         sc.isHidden = true
-        sc.update(node: node, focusedID: nil, consumePending: consumePending)
+        sc.update(node: node, focusedID: nil, consumePending: consumePending, workingDirectories: workingDirectories)
         sc.setAllOccluded(true)
       }
     }
@@ -128,6 +135,19 @@ class TerminalContainerView: NSView {
       currentSelectedID = selectedID
       onHoverUrlUpdate?(nil)
     }
+  }
+
+  /// 全リーフの作業ディレクトリを取得する。
+  func allWorkingDirectories() -> [UUID: String] {
+    var result: [UUID: String] = [:]
+    for (_, sc) in splitContainers {
+      for (leafID, view) in sc.leafTerminalViews() {
+        if let cwd = view.currentWorkingDirectory {
+          result[leafID] = cwd
+        }
+      }
+    }
+    return result
   }
 
   func teardownAll() {

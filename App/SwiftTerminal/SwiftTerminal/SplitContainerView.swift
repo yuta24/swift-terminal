@@ -6,7 +6,7 @@ import Terminal
 ///
 /// リーフノードは ``TerminalView`` を配置し、スプリットノードでは
 /// 再帰的にサブビューを分割する。ディバイダーのドラッグリサイズに対応。
-class SplitContainerView: NSView {
+class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
   override var isFlipped: Bool {
     true
   }
@@ -35,7 +35,8 @@ class SplitContainerView: NSView {
   func update(
     node: SplitNode?,
     focusedID: UUID?,
-    consumePending: ((UUID) -> TerminalView?)? = nil
+    consumePending: ((UUID) -> TerminalView?)? = nil,
+    workingDirectories: [UUID: String] = [:]
   ) {
     let oldNode = currentNode
     currentNode = node
@@ -59,7 +60,7 @@ class SplitContainerView: NSView {
       if let pending = consumePending?(id) {
         adoptView(pending, for: id)
       } else {
-        createTerminalView(for: id)
+        createTerminalView(for: id, workingDirectory: workingDirectories[id])
       }
     }
 
@@ -94,6 +95,11 @@ class SplitContainerView: NSView {
 
   func terminalView(for id: UUID) -> TerminalView? {
     terminalViews[id]
+  }
+
+  /// 全リーフのターミナルビューを返す。
+  func leafTerminalViews() -> [UUID: TerminalView] {
+    terminalViews
   }
 
   // MARK: - Layout
@@ -276,9 +282,10 @@ extension SplitContainerView {
     }
   }
 
-  func createTerminalView(for id: UUID) {
+  func createTerminalView(for id: UUID, workingDirectory: String? = nil) {
     let view = TerminalView(frame: bounds)
     view.autoresizingMask = []
+    view.initialWorkingDirectory = workingDirectory
     wireCallbacks(view, for: id)
     terminalViews[id] = view
   }

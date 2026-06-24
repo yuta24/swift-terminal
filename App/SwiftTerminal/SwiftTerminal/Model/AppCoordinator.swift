@@ -139,8 +139,10 @@ extension AppCoordinator {
 
   /// アプリケーション全体のスナップショットを生成する。
   func snapshot() -> AppSnapshot {
-    let windowSnapshots = windowOrder.compactMap { id in
-      windowModels[id]?.snapshot(frame: windowFrames[id])
+    let windowSnapshots = windowOrder.compactMap { id -> WindowSnapshot? in
+      guard let model = windowModels[id] else { return nil }
+      let cwds = containers[id]?.value?.allWorkingDirectories() ?? [:]
+      return model.snapshot(frame: windowFrames[id], workingDirectories: cwds)
     }
     return AppSnapshot(windows: windowSnapshots)
   }

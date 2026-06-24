@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import GhosttyKit
 import QuartzCore
 
@@ -9,7 +10,7 @@ import QuartzCore
 /// ターミナル内検索バー機能も内蔵している。
 ///
 /// ビューの破棄前に必ず ``teardown()`` を呼び出すこと。
-public class TerminalView: NSView {
+public class TerminalView: NSView { // swiftlint:disable:this type_body_length
   /// libghostty のサーフェスハンドル。
   nonisolated(unsafe) var surface: ghostty_surface_t?
   /// surface アクセスを保護するロック（render と teardown の競合を防ぐ）。
@@ -36,6 +37,25 @@ public class TerminalView: NSView {
     ((Int16, UInt64) -> Void)?
   /// ビューが first responder になったときのコールバック。
   nonisolated(unsafe) public var onBecomeFirstResponder: (() -> Void)?
+  /// サーフェス作成時に使用する初期作業ディレクトリ。
+  public var initialWorkingDirectory: String?
+
+  /// フォアグラウンドプロセスの作業ディレクトリを返す。
+  /// `proc_pidinfo` を使用して PID から CWD を取得する。
+  public var currentWorkingDirectory: String? {
+    guard let surface else { return nil }
+    let pid = ghostty_surface_foreground_pid(surface)
+    guard pid > 0 else { return nil }
+    var pathInfo = proc_vnodepathinfo()
+    let size = MemoryLayout<proc_vnodepathinfo>.size
+    let ret = proc_pidinfo(Int32(pid), PROC_PIDVNODEPATHINFO, 0, &pathInfo, Int32(size))
+    guard ret > 0 else { return nil }
+    return withUnsafePointer(to: &pathInfo.pvi_cdir.vip_path) {
+      $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) {
+        String(cString: $0)
+      }
+    }
+  }
 
   lazy var searchController = SearchController(terminalView: self)
 
@@ -205,6 +225,10 @@ public class TerminalView: NSView {
     config.platform.macos = ghostty_platform_macos_s(nsview: ptr)
     config.userdata = ptr
     config.scale_factor = window.backingScaleFactor
+
+    let cwdCString = initialWorkingDirectory.flatMap { strdup($0) }
+    defer { cwdCString.map { free($0) } }
+    config.working_directory = UnsafePointer(cwdCString)
 
     let newSurface = ghostty_surface_new(app, &config)
     if let newSurface {
