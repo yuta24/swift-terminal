@@ -47,9 +47,9 @@ public class TerminalView: NSView { // swiftlint:disable:this type_body_length
     let pid = ghostty_surface_foreground_pid(surface)
     guard pid > 0 else { return nil }
     var pathInfo = proc_vnodepathinfo()
-    let size = MemoryLayout<proc_vnodepathinfo>.size
-    let ret = proc_pidinfo(Int32(pid), PROC_PIDVNODEPATHINFO, 0, &pathInfo, Int32(size))
-    guard ret > 0 else { return nil }
+    let expectedSize = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+    let ret = proc_pidinfo(Int32(pid), PROC_PIDVNODEPATHINFO, 0, &pathInfo, expectedSize)
+    guard ret == expectedSize else { return nil }
     return withUnsafePointer(to: &pathInfo.pvi_cdir.vip_path) {
       $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) {
         String(cString: $0)

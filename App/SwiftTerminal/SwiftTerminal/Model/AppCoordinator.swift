@@ -141,8 +141,9 @@ extension AppCoordinator {
   func snapshot() -> AppSnapshot {
     let windowSnapshots = windowOrder.compactMap { id -> WindowSnapshot? in
       guard let model = windowModels[id] else { return nil }
-      let cwds = containers[id]?.value?.allWorkingDirectories() ?? [:]
-      return model.snapshot(frame: windowFrames[id], workingDirectories: cwds)
+      let liveCwds = containers[id]?.value?.allWorkingDirectories() ?? [:]
+      let mergedCwds = model.leafWorkingDirectories.merging(liveCwds) { _, live in live }
+      return model.snapshot(frame: windowFrames[id], workingDirectories: mergedCwds)
     }
     return AppSnapshot(windows: windowSnapshots)
   }
