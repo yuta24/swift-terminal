@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// アプリケーション設定画面。
@@ -53,10 +54,18 @@ private struct AppearanceTab: View {
   @Bindable var settings: AppSettings
   @State private var showingResetConfirmation = false
 
+  private static let fontFamilies: [String] = NSFontManager.shared.availableFontFamilies.sorted()
+
   var body: some View {
     Form {
       Section("Font") {
-        TextField("Family", text: $settings.fontFamily, prompt: Text("Default"))
+        Picker("Family", selection: $settings.fontFamily) {
+          Text("Default").tag("")
+          Divider()
+          ForEach(Self.fontFamilies, id: \.self) { family in
+            Text(family).font(.custom(family, size: 13)).tag(family)
+          }
+        }
         HStack {
           TextField(
             "Size",
@@ -64,7 +73,7 @@ private struct AppearanceTab: View {
             format: .number.precision(.fractionLength(0 ... 1)),
             prompt: Text("Default")
           )
-          .frame(width: 80)
+          .multilineTextAlignment(.trailing)
           Stepper(
             "",
             value: fontSizeStepperBinding,
