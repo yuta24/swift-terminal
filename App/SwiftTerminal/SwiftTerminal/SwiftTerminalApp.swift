@@ -36,13 +36,14 @@ import Terminal
           if !didHandleLaunch {
             didHandleLaunch = true
             settings.applyToGhostty()
+            coordinator.sessionPersistenceEnabled = settings.restoreSession
             let coord = coordinator
             let sett = settings
             appDelegate.onTerminate = {
               sett.flushPendingSave()
               coord.beginTermination()
             }
-            if var adjusted = SessionStore.load() {
+            if settings.restoreSession, var adjusted = SessionStore.load() {
               adjusted.windows.removeAll { $0.sessions.isEmpty }
               if !adjusted.windows.isEmpty {
                 adjusted.windows[0].id = windowID
@@ -59,6 +60,10 @@ import Terminal
       }
     } defaultValue: {
       UUID()
+    }
+    .onChange(of: settings.restoreSession) { _, newValue in
+      coordinator.sessionPersistenceEnabled = newValue
+      coordinator.saveState()
     }
     .commands {
       CommandGroup(replacing: .newItem) {

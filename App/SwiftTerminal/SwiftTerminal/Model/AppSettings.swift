@@ -17,8 +17,11 @@ final class AppSettings {
   var theme: String = ""
   /// シェルコマンドパス。`nil` の場合はデフォルトシェルを使用。
   var command: String?
+  /// アプリ起動時にウィンドウ・タブ・ペインのレイアウトを復元するかどうか。
+  var restoreSession: Bool = false
 
   private var applyTask: Task<Void, Never>?
+  private var saveOnlyTask: Task<Void, Never>?
 
   init() {}
 
@@ -34,6 +37,7 @@ final class AppSettings {
     fontSize = snapshot.fontSize
     theme = snapshot.theme ?? ""
     command = snapshot.command
+    restoreSession = snapshot.restoreSession ?? false
   }
 
   func snapshot() -> SettingsSnapshot {
@@ -41,25 +45,22 @@ final class AppSettings {
       fontFamily: fontFamily.isEmpty ? nil : fontFamily,
       fontSize: fontSize,
       theme: theme.isEmpty ? nil : theme,
-      command: command
+      command: command,
+      restoreSession: restoreSession ? true : nil
     )
   }
 
-  /// いずれかの設定がデフォルトから変更されているかどうか。
-  ///
-  /// `snapshot()` の正規化ルールに基づいて判定する。
-  var hasCustomValues: Bool {
+  /// Appearance 設定がデフォルトから変更されているかどうか。
+  var hasCustomAppearance: Bool {
     let snap = snapshot()
-    return snap.fontFamily != nil || snap.fontSize != nil
-      || snap.theme != nil || snap.command != nil
+    return snap.fontFamily != nil || snap.fontSize != nil || snap.theme != nil
   }
 
-  /// 全設定を初期状態に戻す。
-  func resetToDefaults() {
+  /// Appearance 設定のみを初期状態に戻す。
+  func resetAppearance() {
     fontFamily = ""
     fontSize = nil
     theme = ""
-    command = nil
     saveAndApply()
   }
 
@@ -74,11 +75,26 @@ final class AppSettings {
     }
   }
 
+  /// 設定を JSON ファイルに保存する（libghostty への反映なし）。
+  ///
+  /// ターミナル描画に影響しないアプリ動作設定の変更に使用する。
+  func saveOnly() {
+    saveOnlyTask?.cancel()
+    saveOnlyTask = Task {
+      try? await Task.sleep(for: .milliseconds(200))
+      guard !Task.isCancelled else { return }
+      SettingsStore.save(snapshot())
+    }
+  }
+
   /// デバウンス中の保存を即座にフラッシュする。アプリ終了時に呼び出す。
   func flushPendingSave() {
-    guard applyTask != nil else { return }
+    let hasPending = applyTask != nil || saveOnlyTask != nil
     applyTask?.cancel()
     applyTask = nil
+    saveOnlyTask?.cancel()
+    saveOnlyTask = nil
+    guard hasPending else { return }
     SettingsStore.save(snapshot())
   }
 
@@ -130,6 +146,7 @@ struct SettingsSnapshot: Codable {
   var fontSize: Double?
   var theme: String?
   var command: String?
+  var restoreSession: Bool?
 
   enum CodingKeys: String, CodingKey {
     case version
@@ -137,5 +154,6 @@ struct SettingsSnapshot: Codable {
     case fontSize = "font-size"
     case theme
     case command
+    case restoreSession = "restore-session"
   }
 }

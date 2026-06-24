@@ -22,6 +22,8 @@ final class AppCoordinator {
   private var saveTask: Task<Void, Never>?
   /// アプリ終了中フラグ。終了中は追加の保存を抑制する。
   private var isTerminating = false
+  /// セッション保存が有効かどうか。`false` の場合は保存をスキップする。
+  var sessionPersistenceEnabled = true
 
   /// 新しいウィンドウモデルを作成し、管理下に追加する。
   /// - Returns: 作成された ``WindowModel``。
@@ -180,6 +182,10 @@ extension AppCoordinator {
   /// 現在の状態を即座に保存する。全ウィンドウが閉じた場合は保存ファイルを削除する。
   func saveState() {
     guard !isTerminating else { return }
+    guard sessionPersistenceEnabled else {
+      SessionStore.clear()
+      return
+    }
     let snap = snapshot()
     if snap.windows.isEmpty {
       SessionStore.clear()
