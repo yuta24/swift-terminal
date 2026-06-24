@@ -7,8 +7,14 @@ import Terminal
 /// マルチウィンドウ対応のターミナルアプリケーション。
 /// `WindowGroup` でウィンドウごとに ``WindowModel`` を管理する。
 @main struct SwiftTerminalApp: App {
+  @NSApplicationDelegateAdaptor
+  private var appDelegate: AppDelegate
+
   @State
   private var coordinator = AppCoordinator()
+
+  @State
+  private var didHandleLaunch = false
 
   @FocusedValue(\.windowModel)
   private var focusedWindowModel: WindowModel?
@@ -23,6 +29,22 @@ import Terminal
           .environment(\.coordinator, coordinator)
       } else {
         Color.clear.onAppear {
+          if !didHandleLaunch {
+            didHandleLaunch = true
+            let coord = coordinator
+            appDelegate.onTerminate = { coord.beginTermination() }
+            if var adjusted = SessionStore.load() {
+              adjusted.windows.removeAll { $0.sessions.isEmpty }
+              if !adjusted.windows.isEmpty {
+                adjusted.windows[0].id = windowID
+                let restoredIDs = coordinator.restore(from: adjusted)
+                for id in restoredIDs.dropFirst() {
+                  openWindow(id: "terminal", value: id)
+                }
+                return
+              }
+            }
+          }
           coordinator.createWindow(id: windowID)
         }
       }
@@ -176,5 +198,15 @@ import Terminal
         .keyboardShortcut("g", modifiers: [.command, .shift])
       }
     }
+  }
+}
+
+/// アプリケーション終了時にウィンドウ閉鎖前の状態を保存するデリゲート。
+class AppDelegate: NSObject, NSApplicationDelegate {
+  var onTerminate: (() -> Void)?
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    onTerminate?()
+    return .terminateNow
   }
 }

@@ -23,12 +23,24 @@ final class WindowModel: Identifiable {
   private(set) var splitTrees: [UUID: SplitNode] = [:]
   /// セッションごとのフォーカス中リーフ ID。
   private(set) var focusedLeafIDs: [UUID: UUID] = [:]
+  /// 構造変化のバージョン。セッション・スプリットの追加・削除で増加する。
+  private(set) var structuralVersion = 0
   private var sessionNumber = 0
 
   /// ウィンドウモデルを作成し、初期セッションを1つ追加する。
   init(id: UUID = UUID()) {
     self.id = id
     addSession()
+  }
+
+  /// 保存されたスナップショットからウィンドウモデルを復元する。
+  init(restoring snapshot: WindowSnapshot) {
+    id = snapshot.id
+    sessions = snapshot.sessions
+    selectedSessionID = snapshot.selectedSessionID
+    splitTrees = snapshot.splitTrees
+    focusedLeafIDs = snapshot.focusedLeafIDs
+    sessionNumber = snapshot.sessionNumber
   }
 
   /// セッションが空かどうか。
@@ -72,6 +84,7 @@ final class WindowModel: Identifiable {
     let session = TerminalSession(title: "Terminal \(sessionNumber)")
     sessions.append(session)
     selectedSessionID = session.id
+    structuralVersion += 1
   }
 
   /// 指定されたセッションを閉じて除去する。
@@ -83,6 +96,7 @@ final class WindowModel: Identifiable {
     splitTrees.removeValue(forKey: id)
     focusedLeafIDs.removeValue(forKey: id)
     fixupSelection(afterRemovalOf: id, at: index)
+    structuralVersion += 1
   }
 
   /// 次のタブを選択する。末尾の場合は先頭に循環する。
@@ -128,6 +142,7 @@ final class WindowModel: Identifiable {
     let session = sessions.remove(at: fromIndex)
     let adjusted = min(toIndex > fromIndex ? toIndex - 1 : toIndex, sessions.count)
     sessions.insert(session, at: adjusted)
+    structuralVersion += 1
   }
 
   /// セッションをこのウィンドウから分離して返す。
@@ -140,6 +155,7 @@ final class WindowModel: Identifiable {
     splitTrees.removeValue(forKey: id)
     focusedLeafIDs.removeValue(forKey: id)
     fixupSelection(afterRemovalOf: id, at: index)
+    structuralVersion += 1
     return session
   }
 
@@ -151,6 +167,7 @@ final class WindowModel: Identifiable {
     let insertIndex = min(index ?? sessions.count, sessions.count)
     sessions.insert(session, at: insertIndex)
     selectedSessionID = session.id
+    structuralVersion += 1
   }
 
   /// セッション削除後に選択状態を修正する。
@@ -198,6 +215,7 @@ extension WindowModel {
       direction: splitDirection, placeNewRight: placeNewRight
     )
     focusedLeafIDs[sessionID] = newID
+    structuralVersion += 1
   }
 
   /// スプリット内のフォーカスを移動する。
@@ -250,6 +268,7 @@ extension WindowModel {
     if focusedLeafIDs[sessionID] == leafID {
       focusedLeafIDs[sessionID] = nextFocus
     }
+    structuralVersion += 1
   }
 
   /// 指定セッションのフォーカス中リーフ ID を返す。
@@ -272,6 +291,20 @@ extension WindowModel {
   /// ディバイダーリサイズによるスプリットツリーの更新を反映する。
   func updateSplitTree(_ tree: SplitNode, for sessionID: UUID) {
     splitTrees[sessionID] = tree
+    structuralVersion += 1
+  }
+
+  /// 現在の状態からスナップショットを生成する。
+  func snapshot(frame: CGRect? = nil) -> WindowSnapshot {
+    WindowSnapshot(
+      id: id,
+      frame: frame,
+      sessions: sessions,
+      selectedSessionID: selectedSessionID,
+      splitTrees: splitTrees,
+      focusedLeafIDs: focusedLeafIDs,
+      sessionNumber: sessionNumber
+    )
   }
 
   /// リーフ ID からそれを含むセッション ID を検索する。

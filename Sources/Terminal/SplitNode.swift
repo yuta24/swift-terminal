@@ -233,3 +233,44 @@ extension SplitNode {
     self = .split(s)
   }
 }
+
+// MARK: - Codable
+
+extension SplitNode.Direction: Codable, Sendable {}
+
+extension SplitNode.Split: Codable, Sendable {}
+
+extension SplitNode: Codable, Sendable {
+  private enum CodingKeys: String, CodingKey {
+    case type, id, split
+  }
+
+  private enum NodeType: String, Codable {
+    case leaf, split
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let type = try container.decode(NodeType.self, forKey: .type)
+    switch type {
+    case .leaf:
+      let id = try container.decode(UUID.self, forKey: .id)
+      self = .leaf(id: id)
+    case .split:
+      let split = try container.decode(Split.self, forKey: .split)
+      self = .split(split)
+    }
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    switch self {
+    case let .leaf(id):
+      try container.encode(NodeType.leaf, forKey: .type)
+      try container.encode(id, forKey: .id)
+    case let .split(split):
+      try container.encode(NodeType.split, forKey: .type)
+      try container.encode(split, forKey: .split)
+    }
+  }
+}

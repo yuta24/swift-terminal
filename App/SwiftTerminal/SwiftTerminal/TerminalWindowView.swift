@@ -28,13 +28,24 @@ struct TerminalWindowView: View {
     }
     .navigationTitle(model.activeTitle)
     .focusedSceneValue(\.windowModel, model)
+    .background(
+      WindowFrameObserver(
+        windowID: model.id,
+        coordinator: coordinator
+      )
+      .frame(width: 0, height: 0)
+    )
     .onChange(of: model.isEmpty) { _, isEmpty in
       if isEmpty {
         dismiss()
       }
     }
+    .onChange(of: model.structuralVersion) { _, _ in
+      coordinator.scheduleSave()
+    }
     .onDisappear {
       coordinator.removeWindow(model.id)
+      coordinator.scheduleSave()
     }
   }
 }

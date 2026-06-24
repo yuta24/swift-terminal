@@ -514,4 +514,67 @@ struct SplitNodeTests { // swiftlint:disable:this type_body_length
       Issue.record("Expected split node")
     }
   }
+
+  // MARK: - Codable
+
+  @Suite("Codable")
+  struct CodableTests {
+    let a = UUID()
+    let b = UUID()
+    let c = UUID()
+
+    @Test("leaf round-trips through JSON")
+    func leafRoundTrip() throws {
+      let node = SplitNode.leaf(id: a)
+      let data = try JSONEncoder().encode(node)
+      let decoded = try JSONDecoder().decode(SplitNode.self, from: data)
+      #expect(decoded.allLeafIDs == [a])
+    }
+
+    @Test("simple split round-trips through JSON")
+    func splitRoundTrip() throws {
+      let node = SplitNode.split(.init(
+        direction: .horizontal, ratio: 0.6,
+        left: .leaf(id: a), right: .leaf(id: b)
+      ))
+      let data = try JSONEncoder().encode(node)
+      let decoded = try JSONDecoder().decode(SplitNode.self, from: data)
+      #expect(decoded.allLeafIDs == [a, b])
+      if case let .split(s) = decoded {
+        #expect(s.direction == .horizontal)
+        #expect(s.ratio == 0.6)
+      } else {
+        Issue.record("Expected split node")
+      }
+    }
+
+    @Test("nested split tree round-trips through JSON")
+    func nestedRoundTrip() throws {
+      let inner = SplitNode.split(.init(
+        direction: .vertical, ratio: 0.4,
+        left: .leaf(id: b), right: .leaf(id: c)
+      ))
+      let node = SplitNode.split(.init(
+        direction: .horizontal, ratio: 0.5,
+        left: .leaf(id: a), right: inner
+      ))
+      let data = try JSONEncoder().encode(node)
+      let decoded = try JSONDecoder().decode(SplitNode.self, from: data)
+      #expect(decoded.allLeafIDs == [a, b, c])
+    }
+
+    @Test("dictionary with UUID keys round-trips")
+    func dictionaryRoundTrip() throws {
+      let sessionID = UUID()
+      let dict: [UUID: SplitNode] = [
+        sessionID: .split(.init(
+          direction: .horizontal, ratio: 0.5,
+          left: .leaf(id: a), right: .leaf(id: b)
+        ))
+      ]
+      let data = try JSONEncoder().encode(dict)
+      let decoded = try JSONDecoder().decode([UUID: SplitNode].self, from: data)
+      #expect(decoded[sessionID]?.allLeafIDs == [a, b])
+    }
+  }
 }

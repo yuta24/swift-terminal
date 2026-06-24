@@ -4,7 +4,7 @@ import Foundation
 ///
 /// 一意な識別子と表示タイトルを持つ。タイトルはシェルからの
 /// タイトル変更エスケープシーケンスにより動的に更新される。
-struct TerminalSession: Identifiable {
+struct TerminalSession: Identifiable, Codable {
   /// セッションの一意な識別子。
   let id: UUID
   /// タブに表示されるタイトル。
