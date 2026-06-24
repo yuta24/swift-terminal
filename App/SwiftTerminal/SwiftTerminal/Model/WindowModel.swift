@@ -308,8 +308,12 @@ extension WindowModel {
   }
 
   /// コマンド完了を処理する（OSC 133）。
-  func handleCommandFinished(exitCode: Int16, duration: UInt64, for leafID: UUID) {
-    _ = (exitCode, duration)
+  func handleCommandFinished(exitCode: Int16, duration: UInt64, for leafID: UUID) {}
+
+  /// 指定リーフが現在アクティブタブのフォーカス中ペインかどうか。
+  func isLeafActiveAndFocused(_ leafID: UUID) -> Bool {
+    guard let sessionID = sessionID(forLeaf: leafID) else { return false }
+    return sessionID == selectedSessionID && focusedLeaf(for: sessionID) == leafID
   }
 
   /// 指定されたリーフ ID がこのウィンドウに存在するか判定する。

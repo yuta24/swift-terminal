@@ -11,6 +11,9 @@ struct TerminalWindowView: View {
   @Environment(\.coordinator)
   private var coordinator
 
+  @Environment(\.appSettings)
+  private var settings
+
   @Environment(\.dismiss)
   private var dismiss
 
@@ -18,7 +21,7 @@ struct TerminalWindowView: View {
     NavigationSplitView {
       SidebarView(model: model)
     } detail: {
-      TerminalContainerRepresentable(model: model, coordinator: coordinator)
+      TerminalContainerRepresentable(model: model, coordinator: coordinator, settings: settings)
         .overlay(alignment: .bottom) {
           if let url = model.hoverUrl {
             URLHoverBannerView(url: url)

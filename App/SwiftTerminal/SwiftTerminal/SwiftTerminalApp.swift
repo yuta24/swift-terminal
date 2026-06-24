@@ -36,6 +36,9 @@ import Terminal
           if !didHandleLaunch {
             didHandleLaunch = true
             settings.applyToGhostty()
+            if settings.notifyAfterSeconds != nil {
+              CommandNotifier.requestPermission()
+            }
             coordinator.sessionPersistenceEnabled = settings.restoreSession
             let coord = coordinator
             let sett = settings

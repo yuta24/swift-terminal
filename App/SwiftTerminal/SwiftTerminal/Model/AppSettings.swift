@@ -19,6 +19,8 @@ final class AppSettings {
   var command: String?
   /// アプリ起動時にウィンドウ・タブ・ペインのレイアウトを復元するかどうか。
   var restoreSession: Bool = false
+  /// コマンド完了通知の閾値（秒）。`nil` の場合は通知無効。
+  var notifyAfterSeconds: Double?
 
   private var applyTask: Task<Void, Never>?
   private var saveOnlyTask: Task<Void, Never>?
@@ -38,6 +40,7 @@ final class AppSettings {
     theme = snapshot.theme ?? ""
     command = snapshot.command
     restoreSession = snapshot.restoreSession ?? false
+    notifyAfterSeconds = snapshot.notifyAfterSeconds
   }
 
   func snapshot() -> SettingsSnapshot {
@@ -46,7 +49,8 @@ final class AppSettings {
       fontSize: fontSize,
       theme: theme.isEmpty ? nil : theme,
       command: command,
-      restoreSession: restoreSession ? true : nil
+      restoreSession: restoreSession ? true : nil,
+      notifyAfterSeconds: notifyAfterSeconds
     )
   }
 
@@ -147,6 +151,7 @@ struct SettingsSnapshot: Codable {
   var theme: String?
   var command: String?
   var restoreSession: Bool?
+  var notifyAfterSeconds: Double?
 
   enum CodingKeys: String, CodingKey {
     case version
@@ -155,5 +160,6 @@ struct SettingsSnapshot: Codable {
     case theme
     case command
     case restoreSession = "restore-session"
+    case notifyAfterSeconds = "notify-after-seconds"
   }
 }

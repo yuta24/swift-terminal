@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 
 /// アプリケーション設定画面。
 ///
@@ -34,16 +35,56 @@ private struct GeneralTab: View {
       Section("Startup") {
         Toggle("Restore previous session", isOn: $settings.restoreSession)
       }
+      Section("Notifications") {
+        Toggle("Notify after long-running commands", isOn: notifyToggle)
+        if settings.notifyAfterSeconds != nil {
+          HStack {
+            TextField(
+              "Threshold",
+              value: notifyThresholdBinding,
+              format: .number.precision(.fractionLength(0)),
+              prompt: Text("10")
+            )
+            .multilineTextAlignment(.trailing)
+            Text("seconds")
+              .foregroundStyle(.secondary)
+            Stepper("", value: notifyThresholdBinding, in: 1 ... 300, step: 5)
+              .labelsHidden()
+          }
+        }
+      }
     }
     .formStyle(.grouped)
     .onChange(of: settings.command) { _, _ in settings.saveAndApply() }
     .onChange(of: settings.restoreSession) { _, _ in settings.saveOnly() }
+    .onChange(of: settings.notifyAfterSeconds) { _, _ in settings.saveOnly() }
   }
 
   private var commandBinding: Binding<String> {
     Binding(
       get: { settings.command ?? "" },
       set: { settings.command = $0.isEmpty ? nil : $0 }
+    )
+  }
+
+  private var notifyToggle: Binding<Bool> {
+    Binding(
+      get: { settings.notifyAfterSeconds != nil },
+      set: { enabled in
+        if enabled {
+          settings.notifyAfterSeconds = 10
+          CommandNotifier.requestPermission()
+        } else {
+          settings.notifyAfterSeconds = nil
+        }
+      }
+    )
+  }
+
+  private var notifyThresholdBinding: Binding<Double> {
+    Binding(
+      get: { settings.notifyAfterSeconds ?? 10 },
+      set: { settings.notifyAfterSeconds = max(1, $0) }
     )
   }
 }

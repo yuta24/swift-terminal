@@ -9,6 +9,7 @@ import Terminal
 struct TerminalContainerRepresentable: NSViewRepresentable {
   let model: WindowModel
   let coordinator: AppCoordinator
+  let settings: AppSettings
 
   func makeNSView(context: Context) -> TerminalContainerView {
     let container = TerminalContainerView()
@@ -39,8 +40,15 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
     container.onPwdChange = { [weak model] pwd, leafID in
       model?.updatePwd(pwd, for: leafID)
     }
-    container.onCommandFinished = { [weak model] exitCode, duration, leafID in
+    container.onCommandFinished = { [weak model, weak settings] exitCode, duration, leafID in
       model?.handleCommandFinished(exitCode: exitCode, duration: duration, for: leafID)
+      CommandNotifier.notifyIfNeeded(
+        exitCode: exitCode,
+        durationNanoseconds: duration,
+        leafID: leafID,
+        model: model,
+        threshold: settings?.notifyAfterSeconds
+      )
     }
     coordinator.registerContainer(container, for: model.id)
     return container
