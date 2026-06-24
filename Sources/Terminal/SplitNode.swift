@@ -140,6 +140,83 @@ extension SplitNode {
   }
 }
 
+// MARK: - Directional Navigation
+
+extension SplitNode {
+  public enum NavigationDirection {
+    case left, right, up, down
+  }
+
+  public func directionalLeaf(from id: UUID, direction: NavigationDirection) -> UUID? {
+    guard let path = pathToLeaf(id) else { return nil }
+
+    let (requiredDirection, requiredSide): (Direction, ChildSide) = switch direction {
+    case .left: (.horizontal, .right)
+    case .right: (.horizontal, .left)
+    case .up: (.vertical, .right)
+    case .down: (.vertical, .left)
+    }
+
+    for i in stride(from: path.count - 1, through: 0, by: -1) {
+      let (split, childSide) = path[i]
+      if split.direction == requiredDirection, childSide == requiredSide {
+        let target = childSide == .right ? split.left : split.right
+        let subPath = Array(path[(i + 1)...])
+        return target.closestLeaf(toward: direction, subPath: subPath)
+      }
+    }
+    return nil
+  }
+
+  private func closestLeaf(
+    toward direction: NavigationDirection,
+    subPath: [(split: Split, childSide: ChildSide)]
+  ) -> UUID? {
+    switch self {
+    case let .leaf(id):
+      return id
+    case let .split(s):
+      let navigatingAxis: Direction = switch direction {
+      case .left, .right: .horizontal
+      case .up, .down: .vertical
+      }
+
+      if s.direction == navigatingAxis {
+        let child: SplitNode = switch direction {
+        case .left, .up: s.right
+        case .right, .down: s.left
+        }
+        return child.closestLeaf(toward: direction, subPath: subPath)
+      } else {
+        if let idx = subPath.firstIndex(where: { $0.split.direction == s.direction }) {
+          let child = subPath[idx].childSide == .left ? s.left : s.right
+          return child.closestLeaf(toward: direction, subPath: Array(subPath[(idx + 1)...]))
+        }
+        return s.left.closestLeaf(toward: direction, subPath: subPath)
+      }
+    }
+  }
+
+  private enum ChildSide {
+    case left, right
+  }
+
+  private func pathToLeaf(_ id: UUID) -> [(split: Split, childSide: ChildSide)]? {
+    switch self {
+    case let .leaf(leafID):
+      return leafID == id ? [] : nil
+    case let .split(s):
+      if let subPath = s.left.pathToLeaf(id) {
+        return [(split: s, childSide: .left)] + subPath
+      }
+      if let subPath = s.right.pathToLeaf(id) {
+        return [(split: s, childSide: .right)] + subPath
+      }
+      return nil
+    }
+  }
+}
+
 // MARK: - Ratio Update
 
 extension SplitNode {

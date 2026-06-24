@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import Foundation
 @testable import Terminal
 import Testing
@@ -295,6 +296,163 @@ struct SplitNodeTests { // swiftlint:disable:this type_body_length
       if case let .split(s) = tree {
         #expect(s.ratio == 0.5)
       }
+    }
+  }
+
+  // MARK: - directionalLeaf
+
+  @Suite("directionalLeaf")
+  struct DirectionalLeafTests {
+    let a = UUID()
+    let b = UUID()
+    let c = UUID()
+    let d = UUID()
+
+    @Test("horizontal split: left from right returns left leaf")
+    func horizontalLeftFromRight() {
+      let tree = SplitNode.split(.init(
+        direction: .horizontal, ratio: 0.5,
+        left: .leaf(id: a), right: .leaf(id: b)
+      ))
+      #expect(tree.directionalLeaf(from: b, direction: .left) == a)
+    }
+
+    @Test("horizontal split: right from left returns right leaf")
+    func horizontalRightFromLeft() {
+      let tree = SplitNode.split(.init(
+        direction: .horizontal, ratio: 0.5,
+        left: .leaf(id: a), right: .leaf(id: b)
+      ))
+      #expect(tree.directionalLeaf(from: a, direction: .right) == b)
+    }
+
+    @Test("horizontal split: left from left returns nil")
+    func horizontalLeftFromLeft() {
+      let tree = SplitNode.split(.init(
+        direction: .horizontal, ratio: 0.5,
+        left: .leaf(id: a), right: .leaf(id: b)
+      ))
+      #expect(tree.directionalLeaf(from: a, direction: .left) == nil)
+    }
+
+    @Test("horizontal split: up/down returns nil")
+    func horizontalUpDown() {
+      let tree = SplitNode.split(.init(
+        direction: .horizontal, ratio: 0.5,
+        left: .leaf(id: a), right: .leaf(id: b)
+      ))
+      #expect(tree.directionalLeaf(from: a, direction: .up) == nil)
+      #expect(tree.directionalLeaf(from: a, direction: .down) == nil)
+    }
+
+    @Test("vertical split: up from bottom returns top leaf")
+    func verticalUpFromBottom() {
+      let tree = SplitNode.split(.init(
+        direction: .vertical, ratio: 0.5,
+        left: .leaf(id: a), right: .leaf(id: b)
+      ))
+      #expect(tree.directionalLeaf(from: b, direction: .up) == a)
+    }
+
+    @Test("vertical split: down from top returns bottom leaf")
+    func verticalDownFromTop() {
+      let tree = SplitNode.split(.init(
+        direction: .vertical, ratio: 0.5,
+        left: .leaf(id: a), right: .leaf(id: b)
+      ))
+      #expect(tree.directionalLeaf(from: a, direction: .down) == b)
+    }
+
+    @Test("mixed: A | (B / C), left from B or C returns A")
+    func mixedLeftFromNestedRight() {
+      let inner = SplitNode.split(.init(
+        direction: .vertical, ratio: 0.5,
+        left: .leaf(id: b), right: .leaf(id: c)
+      ))
+      let tree = SplitNode.split(.init(
+        direction: .horizontal, ratio: 0.5,
+        left: .leaf(id: a), right: inner
+      ))
+      #expect(tree.directionalLeaf(from: b, direction: .left) == a)
+      #expect(tree.directionalLeaf(from: c, direction: .left) == a)
+    }
+
+    @Test("mixed: A | (B / C), right from A returns B (first of right subtree)")
+    func mixedRightFromLeft() {
+      let inner = SplitNode.split(.init(
+        direction: .vertical, ratio: 0.5,
+        left: .leaf(id: b), right: .leaf(id: c)
+      ))
+      let tree = SplitNode.split(.init(
+        direction: .horizontal, ratio: 0.5,
+        left: .leaf(id: a), right: inner
+      ))
+      #expect(tree.directionalLeaf(from: a, direction: .right) == b)
+    }
+
+    @Test("mixed: A | (B / C), up from C returns B, up from B returns nil")
+    func mixedUpDown() {
+      let inner = SplitNode.split(.init(
+        direction: .vertical, ratio: 0.5,
+        left: .leaf(id: b), right: .leaf(id: c)
+      ))
+      let tree = SplitNode.split(.init(
+        direction: .horizontal, ratio: 0.5,
+        left: .leaf(id: a), right: inner
+      ))
+      #expect(tree.directionalLeaf(from: c, direction: .up) == b)
+      #expect(tree.directionalLeaf(from: b, direction: .down) == c)
+      #expect(tree.directionalLeaf(from: b, direction: .up) == nil)
+      #expect(tree.directionalLeaf(from: c, direction: .down) == nil)
+    }
+
+    @Test("grid: (A / B) | (C / D)")
+    func gridNavigation() {
+      let leftInner = SplitNode.split(.init(
+        direction: .vertical, ratio: 0.5,
+        left: .leaf(id: a), right: .leaf(id: b)
+      ))
+      let rightInner = SplitNode.split(.init(
+        direction: .vertical, ratio: 0.5,
+        left: .leaf(id: c), right: .leaf(id: d)
+      ))
+      let tree = SplitNode.split(.init(
+        direction: .horizontal, ratio: 0.5,
+        left: leftInner, right: rightInner
+      ))
+      // horizontal
+      #expect(tree.directionalLeaf(from: a, direction: .right) == c)
+      #expect(tree.directionalLeaf(from: c, direction: .left) == a)
+      #expect(tree.directionalLeaf(from: b, direction: .right) == d)
+      #expect(tree.directionalLeaf(from: d, direction: .left) == b)
+      // vertical
+      #expect(tree.directionalLeaf(from: a, direction: .down) == b)
+      #expect(tree.directionalLeaf(from: b, direction: .up) == a)
+      #expect(tree.directionalLeaf(from: c, direction: .down) == d)
+      #expect(tree.directionalLeaf(from: d, direction: .up) == c)
+      // boundary
+      #expect(tree.directionalLeaf(from: a, direction: .left) == nil)
+      #expect(tree.directionalLeaf(from: a, direction: .up) == nil)
+      #expect(tree.directionalLeaf(from: d, direction: .right) == nil)
+      #expect(tree.directionalLeaf(from: d, direction: .down) == nil)
+    }
+
+    @Test("single leaf returns nil for all directions")
+    func singleLeaf() {
+      let tree = SplitNode.leaf(id: a)
+      #expect(tree.directionalLeaf(from: a, direction: .left) == nil)
+      #expect(tree.directionalLeaf(from: a, direction: .right) == nil)
+      #expect(tree.directionalLeaf(from: a, direction: .up) == nil)
+      #expect(tree.directionalLeaf(from: a, direction: .down) == nil)
+    }
+
+    @Test("unknown ID returns nil")
+    func unknownID() {
+      let tree = SplitNode.split(.init(
+        direction: .horizontal, ratio: 0.5,
+        left: .leaf(id: a), right: .leaf(id: b)
+      ))
+      #expect(tree.directionalLeaf(from: UUID(), direction: .left) == nil)
     }
   }
 

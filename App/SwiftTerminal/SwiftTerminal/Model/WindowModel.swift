@@ -210,6 +210,14 @@ extension WindowModel {
       tree.nextLeaf(after: leafID)
     case GHOSTTY_GOTO_SPLIT_PREVIOUS:
       tree.previousLeaf(before: leafID)
+    case GHOSTTY_GOTO_SPLIT_LEFT:
+      tree.directionalLeaf(from: leafID, direction: .left)
+    case GHOSTTY_GOTO_SPLIT_RIGHT:
+      tree.directionalLeaf(from: leafID, direction: .right)
+    case GHOSTTY_GOTO_SPLIT_UP:
+      tree.directionalLeaf(from: leafID, direction: .up)
+    case GHOSTTY_GOTO_SPLIT_DOWN:
+      tree.directionalLeaf(from: leafID, direction: .down)
     default:
       tree.nextLeaf(after: leafID)
     }

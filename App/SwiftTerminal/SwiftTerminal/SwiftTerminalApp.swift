@@ -83,6 +83,44 @@ import Terminal
           }
         }
         .keyboardShortcut("d", modifiers: [.command, .shift])
+
+        Divider()
+
+        Button("Focus Pane Left") {
+          if let model = focusedWindowModel,
+             let sessionID = model.selectedSessionID {
+            let leafID = model.focusedLeaf(for: sessionID)
+            model.gotoSplit(from: leafID, direction: GHOSTTY_GOTO_SPLIT_LEFT)
+          }
+        }
+        .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+
+        Button("Focus Pane Right") {
+          if let model = focusedWindowModel,
+             let sessionID = model.selectedSessionID {
+            let leafID = model.focusedLeaf(for: sessionID)
+            model.gotoSplit(from: leafID, direction: GHOSTTY_GOTO_SPLIT_RIGHT)
+          }
+        }
+        .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+
+        Button("Focus Pane Up") {
+          if let model = focusedWindowModel,
+             let sessionID = model.selectedSessionID {
+            let leafID = model.focusedLeaf(for: sessionID)
+            model.gotoSplit(from: leafID, direction: GHOSTTY_GOTO_SPLIT_UP)
+          }
+        }
+        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+
+        Button("Focus Pane Down") {
+          if let model = focusedWindowModel,
+             let sessionID = model.selectedSessionID {
+            let leafID = model.focusedLeaf(for: sessionID)
+            model.gotoSplit(from: leafID, direction: GHOSTTY_GOTO_SPLIT_DOWN)
+          }
+        }
+        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
       }
       CommandGroup(replacing: .pasteboard) {
         Button("Copy") {
