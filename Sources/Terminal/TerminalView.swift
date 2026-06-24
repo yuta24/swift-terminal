@@ -37,6 +37,8 @@ public class TerminalView: NSView { // swiftlint:disable:this type_body_length
     ((Int16, UInt64) -> Void)?
   /// ビューが first responder になったときのコールバック。
   nonisolated(unsafe) public var onBecomeFirstResponder: (() -> Void)?
+  /// libghostty の設定が変更されたときに呼ばれるコールバック。
+  nonisolated(unsafe) public var onConfigChange: (() -> Void)?
   /// サーフェス作成時に使用する初期作業ディレクトリ。
   public var initialWorkingDirectory: String?
 

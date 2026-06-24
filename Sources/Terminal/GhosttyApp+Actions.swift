@@ -152,6 +152,15 @@ extension GhosttyApp {
       return true
     case GHOSTTY_ACTION_PROMPT_TITLE:
       return true
+    case GHOSTTY_ACTION_CONFIG_CHANGE:
+      withSurfaceView(target) { view in
+        DispatchQueue.main.async { @Sendable in
+          view.onConfigChange?()
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_RELOAD_CONFIG:
+      return true
     case GHOSTTY_ACTION_CELL_SIZE,
          GHOSTTY_ACTION_MOUSE_VISIBILITY,
          GHOSTTY_ACTION_SCROLLBAR,

@@ -7,9 +7,9 @@ import GhosttyKit
 ///
 /// ランタイムコールバック（描画・クリップボード・サーフェス終了など）を設定し、
 /// ``TerminalView`` と libghostty 間のイベントブリッジとして機能する。
-final class GhosttyApp: @unchecked Sendable {
+public final class GhosttyApp: @unchecked Sendable {
   /// 共有シングルトンインスタンス。
-  static let shared = GhosttyApp()
+  public static let shared = GhosttyApp()
 
   /// libghostty のアプリケーションハンドル。初期化に失敗した場合は `nil`。
   let app: ghostty_app_t?
@@ -87,6 +87,31 @@ final class GhosttyApp: @unchecked Sendable {
   func tick() {
     guard let app else { return }
     ghostty_app_tick(app)
+  }
+
+  /// Ghostty 形式の設定ファイルを読み込んで全サーフェスに適用する。
+  ///
+  /// ユーザーの `~/.config/ghostty/config` をベースとして読み込んだ上で、
+  /// 指定ファイルの値で上書きする。
+  ///
+  /// - Parameter path: Ghostty 形式（`key = value`）の設定ファイルパス。
+  public func reloadConfig(from path: String) {
+    guard let app else { return }
+    guard let config = ghostty_config_new() else { return }
+    ghostty_config_load_default_files(config)
+    ghostty_config_load_file(config, path)
+    ghostty_config_finalize(config)
+    defer { ghostty_config_free(config) }
+
+    let diagCount = ghostty_config_diagnostics_count(config)
+    for i in 0 ..< diagCount {
+      let diag = ghostty_config_get_diagnostic(config, i)
+      if let msg = diag.message {
+        print("[GhosttyApp] config diagnostic: \(String(cString: msg))")
+      }
+    }
+
+    ghostty_app_update_config(app, config)
   }
 
   /// SPM バンドル内の ghostty リソースパスを `GHOSTTY_RESOURCES_DIR` に設定する。

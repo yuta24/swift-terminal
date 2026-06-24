@@ -14,6 +14,9 @@ import Terminal
   private var coordinator = AppCoordinator()
 
   @State
+  private var settings = AppSettings.load()
+
+  @State
   private var didHandleLaunch = false
 
   @FocusedValue(\.windowModel)
@@ -27,12 +30,18 @@ import Terminal
       if let model = coordinator.windowModel(for: windowID) {
         TerminalWindowView(model: model)
           .environment(\.coordinator, coordinator)
+          .environment(\.appSettings, settings)
       } else {
         Color.clear.onAppear {
           if !didHandleLaunch {
             didHandleLaunch = true
+            settings.applyToGhostty()
             let coord = coordinator
-            appDelegate.onTerminate = { coord.beginTermination() }
+            let sett = settings
+            appDelegate.onTerminate = {
+              sett.flushPendingSave()
+              coord.beginTermination()
+            }
             if var adjusted = SessionStore.load() {
               adjusted.windows.removeAll { $0.sessions.isEmpty }
               if !adjusted.windows.isEmpty {
@@ -197,6 +206,10 @@ import Terminal
         }
         .keyboardShortcut("g", modifiers: [.command, .shift])
       }
+    }
+
+    Settings {
+      SettingsView(settings: settings)
     }
   }
 }
