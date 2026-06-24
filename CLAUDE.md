@@ -30,7 +30,7 @@ This project has two build targets sharing a monorepo:
 
 GhosttyKit.xcframework is a vendored binary target (built from [Ghostty](https://github.com/ghostty-org/ghostty) via Zig) that provides the terminal emulation C API (`ghostty.h`). The C types (`ghostty_app_t`, `ghostty_surface_t`, `ghostty_config_t`, etc.) are imported as Swift opaque pointers.
 
-**Shell integration is intentionally unsupported.** Ghostty's shell integration (OSC 133 semantic prompts, OSC 7 PWD reporting, etc.) is not bundled. The embedded libghostty runtime (`app-runtime=none`) does not correctly handle the escape sequences injected by shell integration, causing the shell prompt to not render. Only terminfo (`xterm-ghostty`) is bundled via `GHOSTTY_RESOURCES_DIR`. Do not re-add shell integration resources without first resolving the underlying rendering issue.
+**Shell integration** is bundled via `GHOSTTY_RESOURCES_DIR`. libghostty automatically injects shell integration scripts (bash, zsh, fish, elvish, nushell) at shell startup, enabling OSC 7 (working directory reporting) and OSC 133 (semantic prompts / command tracking). The corresponding action handlers (`GHOSTTY_ACTION_PWD`, `GHOSTTY_ACTION_COMMAND_FINISHED`, `GHOSTTY_ACTION_PROMPT_TITLE`) are implemented in `GhosttyApp+Actions.swift`. Per-pane working directories are tracked in `WindowModel.leafWorkingDirectories`.
 
 ## Language & Platform
 

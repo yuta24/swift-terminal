@@ -141,14 +141,12 @@ build_xcframework() {
     local zig_out_share="${GHOSTTY_SRC}/zig-out/share"
     local res_dir="${PROJECT_ROOT}/Sources/Terminal/Resources/ghostty-resources"
 
-    # Shell integration は意図的にバンドルしない (app-runtime=none で
-    # OSC 133 等のエスケープシーケンスが正しく処理されないため)。
-    # terminfo のみコピーする。
     rm -rf "$res_dir"
     mkdir -p "${res_dir}/terminfo"
     cp -R "${zig_out_share}/terminfo/78" "${res_dir}/terminfo/"
 
     mkdir -p "${res_dir}/ghostty"
+    cp -R "${zig_out_share}/ghostty/shell-integration" "${res_dir}/ghostty/"
 
     echo ""
     echo "GhosttyKit.xcframework installed:"
