@@ -25,6 +25,8 @@ class SplitContainerView: NSView {
   var onGotoSplit: ((UUID, ghostty_action_goto_split_e) -> Void)?
   var onTreeUpdate: ((SplitNode) -> Void)?
   var onFocusChange: ((UUID) -> Void)?
+  var onPwdChange: ((String, UUID) -> Void)?
+  var onCommandFinished: ((Int16, UInt64, UUID) -> Void)?
   /// プログラム的な makeFirstResponder による再帰的なフォーカス更新を防ぐフラグ。
   private var isApplyingFocus = false
 
@@ -306,6 +308,12 @@ extension SplitContainerView {
     }
     view.onGotoSplit = { [weak self] direction in
       self?.onGotoSplit?(leafID, direction)
+    }
+    view.onPwdChange = { [weak self] pwd in
+      self?.onPwdChange?(pwd, leafID)
+    }
+    view.onCommandFinished = { [weak self] exitCode, duration in
+      self?.onCommandFinished?(exitCode, duration, leafID)
     }
     view.onBecomeFirstResponder = { [weak self] in
       guard let self, !self.isApplyingFocus else { return }

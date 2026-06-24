@@ -102,6 +102,14 @@ final class AppCoordinator {
       adjustedIndex -= 1
     }
 
+    let leafIDs = sourceModel.splitTrees[sessionID]?.allLeafIDs ?? [sessionID]
+    var transferredPwds: [UUID: String] = [:]
+    for leafID in leafIDs {
+      if let pwd = sourceModel.leafWorkingDirectories[leafID] {
+        transferredPwds[leafID] = pwd
+      }
+    }
+
     guard let session = sourceModel.detachSession(sessionID) else {
       if let view = pendingTransfers.removeValue(forKey: sessionID) {
         view.teardown()
@@ -110,6 +118,9 @@ final class AppCoordinator {
     }
 
     destModel.attachSession(session, at: adjustedIndex)
+    for (leafID, pwd) in transferredPwds {
+      destModel.updatePwd(pwd, for: leafID)
+    }
   }
 }
 

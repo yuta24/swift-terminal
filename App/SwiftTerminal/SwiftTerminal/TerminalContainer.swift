@@ -36,6 +36,12 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
     container.onFocusChange = { [weak model] sessionID, leafID in
       model?.setFocusedLeaf(leafID, for: sessionID)
     }
+    container.onPwdChange = { [weak model] pwd, leafID in
+      model?.updatePwd(pwd, for: leafID)
+    }
+    container.onCommandFinished = { [weak model] exitCode, duration, leafID in
+      model?.handleCommandFinished(exitCode: exitCode, duration: duration, for: leafID)
+    }
     coordinator.registerContainer(container, for: model.id)
     return container
   }
@@ -69,6 +75,8 @@ class TerminalContainerView: NSView {
   var onGotoSplit: ((UUID, ghostty_action_goto_split_e) -> Void)?
   var onTreeUpdate: ((UUID, SplitNode) -> Void)?
   var onFocusChange: ((UUID, UUID) -> Void)?
+  var onPwdChange: ((String, UUID) -> Void)?
+  var onCommandFinished: ((Int16, UInt64, UUID) -> Void)?
 
   func update(
     sessions: [TerminalSession],
@@ -164,6 +172,12 @@ class TerminalContainerView: NSView {
     }
     sc.onFocusChange = { [weak self] leafID in
       self?.onFocusChange?(sessionID, leafID)
+    }
+    sc.onPwdChange = { [weak self] pwd, leafID in
+      self?.onPwdChange?(pwd, leafID)
+    }
+    sc.onCommandFinished = { [weak self] exitCode, duration, leafID in
+      self?.onCommandFinished?(exitCode, duration, leafID)
     }
   }
 }

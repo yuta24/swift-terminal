@@ -132,6 +132,26 @@ extension GhosttyApp {
         }
       }
       return true
+    case GHOSTTY_ACTION_PWD:
+      withSurfaceView(target) { view in
+        if let cstr = action.action.pwd.pwd {
+          let pwd = String(cString: cstr)
+          DispatchQueue.main.async { @Sendable in
+            view.onPwdChange?(pwd)
+          }
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_COMMAND_FINISHED:
+      withSurfaceView(target) { view in
+        let finished = action.action.command_finished
+        DispatchQueue.main.async { @Sendable in
+          view.onCommandFinished?(finished.exit_code, finished.duration)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_PROMPT_TITLE:
+      return true
     case GHOSTTY_ACTION_CELL_SIZE,
          GHOSTTY_ACTION_MOUSE_VISIBILITY,
          GHOSTTY_ACTION_SCROLLBAR,

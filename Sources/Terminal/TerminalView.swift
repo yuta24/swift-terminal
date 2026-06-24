@@ -29,6 +29,11 @@ public class TerminalView: NSView {
   /// スプリットフォーカス移動が要求されたときのコールバック。
   nonisolated(unsafe) public var onGotoSplit:
     ((ghostty_action_goto_split_e) -> Void)?
+  /// 作業ディレクトリが変更されたときに呼ばれるコールバック（OSC 7）。
+  nonisolated(unsafe) public var onPwdChange: ((String) -> Void)?
+  /// コマンドが完了したときに呼ばれるコールバック（OSC 133）。
+  nonisolated(unsafe) public var onCommandFinished:
+    ((Int16, UInt64) -> Void)?
   /// ビューが first responder になったときのコールバック。
   nonisolated(unsafe) public var onBecomeFirstResponder: (() -> Void)?
 

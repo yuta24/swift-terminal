@@ -23,6 +23,8 @@ final class WindowModel: Identifiable {
   private(set) var splitTrees: [UUID: SplitNode] = [:]
   /// セッションごとのフォーカス中リーフ ID。
   private(set) var focusedLeafIDs: [UUID: UUID] = [:]
+  /// リーフ ID ごとの作業ディレクトリ（OSC 7 由来）。
+  private(set) var leafWorkingDirectories: [UUID: String] = [:]
   /// 構造変化のバージョン。セッション・スプリットの追加・削除で増加する。
   private(set) var structuralVersion = 0
   private var sessionNumber = 0
@@ -91,10 +93,14 @@ final class WindowModel: Identifiable {
   /// - Parameter id: 閉じるセッションの ID。
   func closeSession(_ id: UUID) {
     guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+    let leafIDs = splitTrees[id]?.allLeafIDs ?? [id]
     sessions.remove(at: index)
     bellSessionIDs.remove(id)
     splitTrees.removeValue(forKey: id)
     focusedLeafIDs.removeValue(forKey: id)
+    for leafID in leafIDs {
+      leafWorkingDirectories.removeValue(forKey: leafID)
+    }
     fixupSelection(afterRemovalOf: id, at: index)
     structuralVersion += 1
   }
@@ -150,10 +156,14 @@ final class WindowModel: Identifiable {
   /// - Returns: 分離された ``TerminalSession``。見つからない場合は `nil`。
   func detachSession(_ id: UUID) -> TerminalSession? {
     guard let index = sessions.firstIndex(where: { $0.id == id }) else { return nil }
+    let leafIDs = splitTrees[id]?.allLeafIDs ?? [id]
     let session = sessions.remove(at: index)
     bellSessionIDs.remove(id)
     splitTrees.removeValue(forKey: id)
     focusedLeafIDs.removeValue(forKey: id)
+    for leafID in leafIDs {
+      leafWorkingDirectories.removeValue(forKey: leafID)
+    }
     fixupSelection(afterRemovalOf: id, at: index)
     structuralVersion += 1
     return session
@@ -265,6 +275,7 @@ extension WindowModel {
 
     let nextFocus = tree.siblingLeafID(of: leafID) ?? newTree.allLeafIDs.first
     splitTrees[sessionID] = newTree
+    leafWorkingDirectories.removeValue(forKey: leafID)
     if focusedLeafIDs[sessionID] == leafID {
       focusedLeafIDs[sessionID] = nextFocus
     }
@@ -286,6 +297,24 @@ extension WindowModel {
   /// フォーカス中のリーフを設定する。
   func setFocusedLeaf(_ leafID: UUID, for sessionID: UUID) {
     focusedLeafIDs[sessionID] = leafID
+  }
+
+  /// リーフの作業ディレクトリを更新する（OSC 7）。
+  /// リーフが既に閉じられている場合は無視する。
+  func updatePwd(_ pwd: String, for leafID: UUID) {
+    guard containsLeaf(leafID) else { return }
+    leafWorkingDirectories[leafID] = pwd
+  }
+
+  /// コマンド完了を処理する（OSC 133）。
+  func handleCommandFinished(exitCode: Int16, duration: UInt64, for leafID: UUID) {
+    _ = (exitCode, duration)
+  }
+
+  /// 指定されたリーフ ID がこのウィンドウに存在するか判定する。
+  private func containsLeaf(_ leafID: UUID) -> Bool {
+    if sessions.contains(where: { $0.id == leafID }) { return true }
+    return splitTrees.values.contains { $0.contains(leafID) }
   }
 
   /// ディバイダーリサイズによるスプリットツリーの更新を反映する。
