@@ -127,6 +127,9 @@ private struct AppearanceTab: View {
       Section("Theme") {
         TextField("Name", text: $settings.theme, prompt: Text("Default"))
       }
+      Section("Scrollbar") {
+        Toggle("Show scrollbar", isOn: $settings.showScrollbar)
+      }
     }
     .formStyle(.grouped)
     .safeAreaInset(edge: .bottom) {
@@ -152,6 +155,7 @@ private struct AppearanceTab: View {
     .onChange(of: settings.fontFamily) { _, _ in settings.saveAndApply() }
     .onChange(of: settings.fontSize) { _, _ in settings.saveAndApply() }
     .onChange(of: settings.theme) { _, _ in settings.saveAndApply() }
+    .onChange(of: settings.showScrollbar) { _, _ in settings.saveOnly() }
   }
 
   private var fontSizeStepperBinding: Binding<Double> {

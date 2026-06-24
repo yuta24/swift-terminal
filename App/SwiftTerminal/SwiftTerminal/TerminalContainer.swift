@@ -66,6 +66,7 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
       consumePending: { coordinator.consumePendingTransfer(for: $0) },
       workingDirectories: model.leafWorkingDirectories
     )
+    container.updateScrollbarVisibility(settings.showScrollbar)
   }
 
   static func dismantleNSView(_ nsView: TerminalContainerView, coordinator: ()) {
@@ -160,6 +161,12 @@ class TerminalContainerView: NSView {
       }
     }
     return result
+  }
+
+  func updateScrollbarVisibility(_ show: Bool) {
+    for (_, sc) in splitContainers {
+      sc.updateScrollbarVisibility(show)
+    }
   }
 
   func teardownAll() {

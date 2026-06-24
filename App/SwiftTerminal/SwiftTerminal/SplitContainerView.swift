@@ -12,10 +12,11 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
   }
 
   private var currentNode: SplitNode?
-  private var terminalViews: [UUID: TerminalView] = [:]
+  private var scrollableViews: [UUID: ScrollableTerminalView] = [:]
   private var dividers: [DividerView] = []
   private var focusedLeafID: UUID?
   private var focusBorderView: FocusBorderView?
+  var showsScrollbar: Bool = true
 
   var onSessionClose: ((UUID) -> Void)?
   var onTitleUpdate: ((String, UUID) -> Void)?
@@ -49,12 +50,12 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
     }
 
     let neededIDs = Set(node.allLeafIDs)
-    let existingIDs = Set(terminalViews.keys)
+    let existingIDs = Set(scrollableViews.keys)
 
     for id in existingIDs.subtracting(neededIDs) {
-      terminalViews[id]?.teardown()
-      terminalViews[id]?.removeFromSuperview()
-      terminalViews.removeValue(forKey: id)
+      scrollableViews[id]?.teardown()
+      scrollableViews[id]?.removeFromSuperview()
+      scrollableViews.removeValue(forKey: id)
     }
 
     for id in neededIDs.subtracting(existingIDs) {
@@ -74,11 +75,11 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
   }
 
   func teardownAll() {
-    for (_, view) in terminalViews {
+    for (_, view) in scrollableViews {
       view.teardown()
       view.removeFromSuperview()
     }
-    terminalViews.removeAll()
+    scrollableViews.removeAll()
     for d in dividers {
       d.removeFromSuperview()
     }
@@ -88,19 +89,21 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
   }
 
   func detachView(for id: UUID) -> TerminalView? {
-    guard let view = terminalViews.removeValue(forKey: id) else { return nil }
-    view.setOccluded(true)
-    view.removeFromSuperview()
-    return view
+    guard let scrollable = scrollableViews.removeValue(forKey: id) else { return nil }
+    let tv = scrollable.terminalView
+    scrollable.detachTerminalView()
+    tv.setOccluded(true)
+    scrollable.removeFromSuperview()
+    return tv
   }
 
   func terminalView(for id: UUID) -> TerminalView? {
-    terminalViews[id]
+    scrollableViews[id]?.terminalView
   }
 
   /// 全リーフのターミナルビューを返す。
   func leafTerminalViews() -> [UUID: TerminalView] {
-    terminalViews
+    scrollableViews.mapValues { $0.terminalView }
   }
 
   // MARK: - Layout
@@ -108,7 +111,7 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
   private func layoutNode(_ node: SplitNode, in rect: NSRect) {
     switch node {
     case let .leaf(id):
-      guard let view = terminalViews[id] else { return }
+      guard let view = scrollableViews[id] else { return }
       view.frame = rect
       if view.superview !== self {
         addSubview(view)
@@ -223,20 +226,21 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
   // MARK: - Focus
 
   private func updateFocus(_ focusedID: UUID?) {
-    let hasSplits = terminalViews.count > 1
+    let hasSplits = scrollableViews.count > 1
     var focusedFrame: NSRect?
-    for (id, view) in terminalViews {
+    for (id, scrollable) in scrollableViews {
+      let tv = scrollable.terminalView
       let isFocused = id == focusedID
-      view.setOccluded(false)
-      view.setFocus(isFocused)
+      tv.setOccluded(false)
+      tv.setFocus(isFocused)
       if hasSplits, isFocused {
-        focusedFrame = view.frame
+        focusedFrame = scrollable.frame
       }
       if isFocused {
         DispatchQueue.main.async { [weak self] in
-          guard let self, let window, view.window === window else { return }
+          guard let self, let window, tv.window === window else { return }
           isApplyingFocus = true
-          window.makeFirstResponder(view)
+          window.makeFirstResponder(tv)
           isApplyingFocus = false
         }
       }
@@ -249,9 +253,9 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
 
 extension SplitContainerView {
   func refreshFocusBorder() {
-    guard terminalViews.count > 1,
+    guard scrollableViews.count > 1,
           let focusedID = focusedLeafID,
-          let view = terminalViews[focusedID] else {
+          let view = scrollableViews[focusedID] else {
       updateFocusBorder(frame: nil)
       return
     }
@@ -277,24 +281,34 @@ extension SplitContainerView {
   }
 
   func setAllOccluded(_ occluded: Bool) {
-    for (_, view) in terminalViews {
-      view.setOccluded(occluded)
-      if occluded { view.setFocus(false) }
+    for (_, scrollable) in scrollableViews {
+      scrollable.terminalView.setOccluded(occluded)
+      if occluded { scrollable.terminalView.setFocus(false) }
+    }
+  }
+
+  func updateScrollbarVisibility(_ show: Bool) {
+    showsScrollbar = show
+    for (_, scrollable) in scrollableViews {
+      scrollable.showsScrollbar = show
     }
   }
 
   func createTerminalView(for id: UUID, workingDirectory: String? = nil) {
-    let view = TerminalView(frame: bounds)
-    view.autoresizingMask = []
-    view.initialWorkingDirectory = workingDirectory
-    wireCallbacks(view, for: id)
-    terminalViews[id] = view
+    let scrollable = ScrollableTerminalView(frame: bounds)
+    scrollable.autoresizingMask = []
+    scrollable.showsScrollbar = showsScrollbar
+    scrollable.terminalView.initialWorkingDirectory = workingDirectory
+    wireCallbacks(scrollable.terminalView, for: id)
+    scrollableViews[id] = scrollable
   }
 
   func adoptView(_ view: TerminalView, for id: UUID) {
-    view.autoresizingMask = []
+    let scrollable = ScrollableTerminalView(frame: bounds, wrapping: view)
+    scrollable.autoresizingMask = []
+    scrollable.showsScrollbar = showsScrollbar
     wireCallbacks(view, for: id)
-    terminalViews[id] = view
+    scrollableViews[id] = scrollable
   }
 
   func wireCallbacks(_ view: TerminalView, for id: UUID) {

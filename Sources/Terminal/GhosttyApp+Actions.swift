@@ -171,9 +171,23 @@ extension GhosttyApp {
       return true
     case GHOSTTY_ACTION_RELOAD_CONFIG:
       return true
-    case GHOSTTY_ACTION_CELL_SIZE,
-         GHOSTTY_ACTION_MOUSE_VISIBILITY,
-         GHOSTTY_ACTION_SCROLLBAR,
+    case GHOSTTY_ACTION_CELL_SIZE:
+      withSurfaceView(target) { view in
+        let cs = action.action.cell_size
+        DispatchQueue.main.async { @Sendable in
+          view.onCellSizeChange?(cs.width, cs.height)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_SCROLLBAR:
+      withSurfaceView(target) { view in
+        let sb = action.action.scrollbar
+        DispatchQueue.main.async { @Sendable in
+          view.onScrollbarUpdate?(sb.total, sb.offset, sb.len)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_MOUSE_VISIBILITY,
          GHOSTTY_ACTION_SIZE_LIMIT,
          GHOSTTY_ACTION_INITIAL_SIZE,
          GHOSTTY_ACTION_RENDERER_HEALTH:

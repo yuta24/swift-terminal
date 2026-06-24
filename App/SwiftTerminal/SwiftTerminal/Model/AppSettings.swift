@@ -21,6 +21,8 @@ final class AppSettings {
   var restoreSession: Bool = false
   /// コマンド完了通知の閾値（秒）。`nil` の場合は通知無効。
   var notifyAfterSeconds: Double?
+  /// スクロールバーを表示するかどうか。
+  var showScrollbar: Bool = true
 
   private var applyTask: Task<Void, Never>?
   private var saveOnlyTask: Task<Void, Never>?
@@ -41,6 +43,7 @@ final class AppSettings {
     command = snapshot.command
     restoreSession = snapshot.restoreSession ?? false
     notifyAfterSeconds = snapshot.notifyAfterSeconds
+    showScrollbar = snapshot.showScrollbar ?? true
   }
 
   func snapshot() -> SettingsSnapshot {
@@ -50,7 +53,8 @@ final class AppSettings {
       theme: theme.isEmpty ? nil : theme,
       command: command,
       restoreSession: restoreSession ? true : nil,
-      notifyAfterSeconds: notifyAfterSeconds
+      notifyAfterSeconds: notifyAfterSeconds,
+      showScrollbar: showScrollbar ? nil : false
     )
   }
 
@@ -58,6 +62,7 @@ final class AppSettings {
   var hasCustomAppearance: Bool {
     let snap = snapshot()
     return snap.fontFamily != nil || snap.fontSize != nil || snap.theme != nil
+      || snap.showScrollbar != nil
   }
 
   /// Appearance 設定のみを初期状態に戻す。
@@ -65,6 +70,7 @@ final class AppSettings {
     fontFamily = ""
     fontSize = nil
     theme = ""
+    showScrollbar = true
     saveAndApply()
   }
 
@@ -152,6 +158,7 @@ struct SettingsSnapshot: Codable {
   var command: String?
   var restoreSession: Bool?
   var notifyAfterSeconds: Double?
+  var showScrollbar: Bool?
 
   enum CodingKeys: String, CodingKey {
     case version
@@ -161,5 +168,6 @@ struct SettingsSnapshot: Codable {
     case command
     case restoreSession = "restore-session"
     case notifyAfterSeconds = "notify-after-seconds"
+    case showScrollbar = "show-scrollbar"
   }
 }
