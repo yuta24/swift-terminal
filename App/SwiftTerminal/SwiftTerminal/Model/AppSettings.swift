@@ -45,6 +45,24 @@ final class AppSettings {
     )
   }
 
+  /// いずれかの設定がデフォルトから変更されているかどうか。
+  ///
+  /// `snapshot()` の正規化ルールに基づいて判定する。
+  var hasCustomValues: Bool {
+    let snap = snapshot()
+    return snap.fontFamily != nil || snap.fontSize != nil
+      || snap.theme != nil || snap.command != nil
+  }
+
+  /// 全設定を初期状態に戻す。
+  func resetToDefaults() {
+    fontFamily = ""
+    fontSize = nil
+    theme = ""
+    command = nil
+    saveAndApply()
+  }
+
   /// 設定を JSON ファイルに保存し、libghostty に即時反映する。
   func saveAndApply() {
     applyTask?.cancel()

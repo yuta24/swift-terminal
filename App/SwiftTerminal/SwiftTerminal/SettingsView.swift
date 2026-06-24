@@ -5,15 +5,30 @@ import SwiftUI
 /// macOS 標準の Settings ウィンドウ（Cmd+,）で表示される。
 struct SettingsView: View {
   @Bindable var settings: AppSettings
+  @State private var showingResetConfirmation = false
 
   var body: some View {
     Form {
       fontSection
       appearanceSection
       shellSection
+      Section {
+        Button("Reset to Defaults") {
+          showingResetConfirmation = true
+        }
+        .disabled(!settings.hasCustomValues)
+        .confirmationDialog(
+          "Reset all settings to their default values?",
+          isPresented: $showingResetConfirmation
+        ) {
+          Button("Reset", role: .destructive) {
+            settings.resetToDefaults()
+          }
+        }
+      }
     }
     .formStyle(.grouped)
-    .frame(width: 450, height: 300)
+    .frame(width: 450, height: 350)
     .onChange(of: settings.fontFamily) { _, _ in settings.saveAndApply() }
     .onChange(of: settings.fontSize) { _, _ in settings.saveAndApply() }
     .onChange(of: settings.theme) { _, _ in settings.saveAndApply() }
