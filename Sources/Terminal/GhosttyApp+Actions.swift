@@ -187,8 +187,15 @@ extension GhosttyApp {
         }
       }
       return true
-    case GHOSTTY_ACTION_MOUSE_VISIBILITY,
-         GHOSTTY_ACTION_SIZE_LIMIT,
+    case GHOSTTY_ACTION_MOUSE_VISIBILITY:
+      withSurfaceView(target) { _ in
+        let visible = action.action.mouse_visibility
+        DispatchQueue.main.async { @Sendable in
+          NSCursor.setHiddenUntilMouseMoves(visible == GHOSTTY_MOUSE_HIDDEN)
+        }
+      }
+      return true
+    case GHOSTTY_ACTION_SIZE_LIMIT,
          GHOSTTY_ACTION_INITIAL_SIZE,
          GHOSTTY_ACTION_RENDERER_HEALTH:
       return true
