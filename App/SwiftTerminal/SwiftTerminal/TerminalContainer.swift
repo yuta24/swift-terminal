@@ -11,36 +11,98 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
   let coordinator: AppCoordinator
   let settings: AppSettings
 
+  func makeCoordinator() -> ModelBinder {
+    ModelBinder()
+  }
+
   func makeNSView(context: Context) -> TerminalContainerView {
     let container = TerminalContainerView()
-    container.onLeafClose = { [weak model] leafID in
-      model?.closeSplitLeaf(leafID)
+    context.coordinator.bind(container, model: model, settings: settings, appCoordinator: coordinator)
+    return container
+  }
+
+  func updateNSView(_ container: TerminalContainerView, context: Context) {
+    // SwiftUI は同じ NSView を別の ``WindowModel`` に付け替えて再利用することがある。
+    // 毎回 bind し直さないとコールバックが古いモデルを指したままになる。
+    context.coordinator.bind(container, model: model, settings: settings, appCoordinator: coordinator)
+
+    container.update(
+      sessions: model.sessions,
+      selectedID: model.selectedSessionID,
+      splitTrees: model.splitTrees,
+      focusedLeafIDs: model.focusedLeafIDs,
+      consumePending: { coordinator.consumePendingTransfer(for: $0) },
+      workingDirectories: model.leafWorkingDirectories
+    )
+    container.updateScrollbarVisibility(settings.showScrollbar)
+  }
+
+  static func dismantleNSView(_ nsView: TerminalContainerView, coordinator: ModelBinder) {
+    nsView.teardownAll()
+  }
+}
+
+/// ``TerminalContainerView`` のコールバックが常に現在の ``WindowModel`` を
+/// 参照するようにするための中継。
+///
+/// コールバックのクロージャはモデルを直接キャプチャせずこの中継を経由するため、
+/// SwiftUI が NSView を別のモデルに付け替えても向き先が追従する。
+@MainActor
+final class ModelBinder {
+  private weak var model: WindowModel?
+  private weak var settings: AppSettings?
+  private var isWired = false
+  private var registeredWindowID: UUID?
+
+  func bind(
+    _ container: TerminalContainerView,
+    model: WindowModel,
+    settings: AppSettings,
+    appCoordinator: AppCoordinator
+  ) {
+    self.model = model
+    self.settings = settings
+
+    if registeredWindowID != model.id {
+      registeredWindowID = model.id
+      appCoordinator.registerContainer(container, for: model.id)
     }
-    container.onTitleUpdate = { [weak model] title, sessionID in
-      model?.updateTitle(title, for: sessionID)
+
+    guard !isWired else { return }
+    isWired = true
+    wireCallbacks(container)
+  }
+
+  private func wireCallbacks(_ container: TerminalContainerView) {
+    container.onLeafClose = { [weak self] leafID in
+      self?.model?.closeSplitLeaf(leafID)
     }
-    container.onHoverUrlUpdate = { [weak model] url in
-      model?.hoverUrl = url
+    container.onTitleUpdate = { [weak self] title, sessionID in
+      self?.model?.updateTitle(title, for: sessionID)
     }
-    container.onBell = { [weak model] sessionID in
-      model?.markBell(for: sessionID)
+    container.onHoverUrlUpdate = { [weak self] url in
+      self?.model?.hoverUrl = url
     }
-    container.onNewSplit = { [weak model] leafID, direction in
-      model?.splitLeaf(leafID, direction: direction)
+    container.onBell = { [weak self] sessionID in
+      self?.model?.markBell(for: sessionID)
     }
-    container.onGotoSplit = { [weak model] leafID, direction in
-      model?.gotoSplit(from: leafID, direction: direction)
+    container.onNewSplit = { [weak self] leafID, direction in
+      self?.model?.splitLeaf(leafID, direction: direction)
     }
-    container.onTreeUpdate = { [weak model] sessionID, updatedTree in
-      model?.updateSplitTree(updatedTree, for: sessionID)
+    container.onGotoSplit = { [weak self] leafID, direction in
+      self?.model?.gotoSplit(from: leafID, direction: direction)
     }
-    container.onFocusChange = { [weak model] sessionID, leafID in
-      model?.setFocusedLeaf(leafID, for: sessionID)
+    container.onTreeUpdate = { [weak self] sessionID, updatedTree in
+      self?.model?.updateSplitTree(updatedTree, for: sessionID)
     }
-    container.onPwdChange = { [weak model] pwd, leafID in
-      model?.updatePwd(pwd, for: leafID)
+    container.onFocusChange = { [weak self] sessionID, leafID in
+      self?.model?.setFocusedLeaf(leafID, for: sessionID)
     }
-    container.onCommandFinished = { [weak model, weak settings] exitCode, duration, leafID in
+    container.onPwdChange = { [weak self] pwd, leafID in
+      self?.model?.updatePwd(pwd, for: leafID)
+    }
+    container.onCommandFinished = { [weak self] exitCode, duration, leafID in
+      guard let self else { return }
       model?.handleCommandFinished(exitCode: exitCode, duration: duration, for: leafID)
       CommandNotifier.notifyIfNeeded(
         exitCode: exitCode,
@@ -53,24 +115,6 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
     container.onDesktopNotification = { title, body, _ in
       CommandNotifier.sendDesktopNotification(title: title, body: body)
     }
-    coordinator.registerContainer(container, for: model.id)
-    return container
-  }
-
-  func updateNSView(_ container: TerminalContainerView, context: Context) {
-    container.update(
-      sessions: model.sessions,
-      selectedID: model.selectedSessionID,
-      splitTrees: model.splitTrees,
-      focusedLeafIDs: model.focusedLeafIDs,
-      consumePending: { coordinator.consumePendingTransfer(for: $0) },
-      workingDirectories: model.leafWorkingDirectories
-    )
-    container.updateScrollbarVisibility(settings.showScrollbar)
-  }
-
-  static func dismantleNSView(_ nsView: TerminalContainerView, coordinator: ()) {
-    nsView.teardownAll()
   }
 }
 

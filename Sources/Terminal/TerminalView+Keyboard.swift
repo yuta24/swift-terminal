@@ -7,8 +7,8 @@ extension TerminalView {
   override public func keyDown(with event: NSEvent) {
     // 子プロセス終了後は任意のキーでサーフェスをクローズする。
     //
-    // `ghostty_surface_request_close` は子プロセス終了後のサーフェスでは
-    // close コールバックを発火しないため、libghostty を経由せず直接通知する。
+    // libghostty も同等の処理を持つが、キーがエンコード結果を生む場合に限られる。
+    // バナーの文言どおり「任意のキー」で閉じるため、ここで直接通知する。
     if isChildExited {
       onClose?()
       return
