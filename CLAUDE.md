@@ -50,6 +50,16 @@ GhosttyKit.xcframework is a vendored binary target (built from [Ghostty](https:/
 
 **Shell integration** is bundled via `GHOSTTY_RESOURCES_DIR`. libghostty automatically injects shell integration scripts (bash, zsh, fish, elvish, nushell) at shell startup, enabling OSC 7 (working directory reporting) and OSC 133 (semantic prompts / command tracking). The corresponding action handlers (`GHOSTTY_ACTION_PWD`, `GHOSTTY_ACTION_COMMAND_FINISHED`, `GHOSTTY_ACTION_PROMPT_TITLE`) are implemented in `GhosttyApp+Actions.swift`. Per-pane working directories are tracked in `WindowModel.leafWorkingDirectories`.
 
+`Sources/Terminal/Resources/ghostty-resources/` (the shell integration scripts plus the
+`xterm-ghostty` terminfo entry) is **generated output** — `setup-libghostty.sh` overwrites it from
+the ghostty build. Never hand-edit it; it is the only part of the vendored build that is tracked in
+git, so it changes whenever libghostty is updated.
+
+The OSC 7 payload is not a fixed format: bash, zsh, and elvish now report
+`kitty-shell-cwd://<host><path>` (previously `file://localhost<path>`), while fish uses its own
+built-in reporting. libghostty parses the URL and hands us a plain path via `GHOSTTY_ACTION_PWD`, so
+do not parse the scheme in Swift.
+
 ## Language & Platform
 
 - Swift 6 (`swiftLanguageModes: [.v6]`), swift-tools-version 6.2
