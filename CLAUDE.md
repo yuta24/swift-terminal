@@ -21,6 +21,24 @@ swift test
 
 Do NOT use `xcodebuild` directly — its verbose output consumes excessive context. Always use `scripts/build.sh`.
 
+## Build Prerequisites
+
+`vendor/GhosttyKit.xcframework` is gitignored, so a fresh clone must run
+`./scripts/setup-libghostty.sh` before anything else builds. That script needs:
+
+- **Zig matching ghostty's `minimum_zig_version`** (0.16.0 as of upstream `4714732`). The
+  version is pinned in mise, but a stale `zig` may sit earlier on `PATH` — run the script as
+  `mise exec -- ./scripts/setup-libghostty.sh`. It fails fast with the offending path when the
+  version is too old.
+- **An Xcode with the Metal Toolchain installed.** Xcode 27 betas ship without it and the shader
+  compile fails. The script falls back to the newest installed Xcode that has it; if none does,
+  install it with `xcodebuild -downloadComponent MetalToolchain`.
+
+The script defaults to ghostty `main` (`--ref` to pin a tag or commit) and prints the revision it
+actually built. Note that `ghostty_action_tag_e` gains members mid-enum upstream, so the header and
+the static library must always be regenerated together — never mix a stale `ghostty.h` with a new
+`libghostty-internal.a`.
+
 ## Architecture
 
 This project has two build targets sharing a monorepo:
