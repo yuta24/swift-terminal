@@ -124,7 +124,7 @@
   }
 
   # Report changes to the current directory.
-  fn report-pwd { printf "\e]7;file://localhost%s\a" $pwd }
+  fn report-pwd { printf "\e]7;kitty-shell-cwd://%s%s\a" (platform:hostname) $pwd }
   set after-chdir = (conj $after-chdir {|_| report-pwd })
   report-pwd
 }
