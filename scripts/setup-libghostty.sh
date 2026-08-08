@@ -55,8 +55,53 @@ check_prerequisites() {
     echo "zig version: $(zig version)"
 }
 
-# macOS 26+ では Zig 0.15.x の内蔵リンカーが SDK の tbd ファイルを
-# 正しく解析できない。xcrun ラッパーで macOS 15 SDK を返すことで回避する。
+# ghostty が要求する Zig のバージョンを満たしているか確認する。
+# PATH 上の zig が古いまま気づかずビルドして失敗するのを防ぐ。
+check_zig_version() {
+    local zon="${GHOSTTY_SRC}/build.zig.zon"
+    [[ -f "$zon" ]] || return 0
+
+    local required current
+    required=$(sed -n 's/.*\.minimum_zig_version = "\([^"]*\)".*/\1/p' "$zon" | head -1)
+    [[ -n "$required" ]] || return 0
+
+    current=$(zig version)
+    if [[ "$(printf '%s\n%s\n' "$required" "$current" | sort -V | head -1)" != "$required" ]]; then
+        echo "Error: ghostty requires zig ${required} or newer, but found ${current}"
+        echo "  zig path: $(command -v zig)"
+        echo "  hint: run via 'mise exec --' or update PATH"
+        exit 1
+    fi
+}
+
+# Xcode 27 以降、Metal Toolchain は別ダウンロードのコンポーネントになった。
+# 未取得の Xcode がアクティブだとシェーダーのコンパイルで失敗するため、
+# metal が使える Xcode を探して DEVELOPER_DIR に設定する。
+setup_metal_toolchain() {
+    if /usr/bin/xcrun -sdk macosx metal --version &>/dev/null; then
+        return
+    fi
+
+    # バージョン降順で走査し、metal が使える最も新しい Xcode を選ぶ。
+    local candidate
+    while IFS= read -r candidate; do
+        [[ -d "$candidate" ]] || continue
+        if DEVELOPER_DIR="${candidate}/Contents/Developer" \
+            /usr/bin/xcrun -sdk macosx metal --version &>/dev/null; then
+            export DEVELOPER_DIR="${candidate}/Contents/Developer"
+            echo "Metal Toolchain: using $(basename "$candidate")"
+            return
+        fi
+    done < <(find /Applications -maxdepth 1 -name 'Xcode*.app' | sort -Vr)
+
+    echo "Warning: no Xcode with the Metal Toolchain was found."
+    echo "  Install it with: xcodebuild -downloadComponent MetalToolchain"
+}
+
+# macOS 26+ では Zig の内蔵リンカーが SDK の tbd ファイルを正しく解析できない。
+# xcrun ラッパーで macOS 15 SDK を返すことで回避する。
+# Zig 0.15.x 向けの回避策だが 0.16.0 でも有効のままビルドが通っている
+# （0.16.0 で不要になったかは未検証）。
 setup_sdk_workaround() {
     local macos_major
     macos_major=$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)
@@ -77,7 +122,7 @@ setup_sdk_workaround() {
 
     if [[ -z "$sdk15" ]]; then
         echo "Warning: macOS 26+ detected but no macOS 15 SDK found."
-        echo "  Zig 0.15.x may fail to link. Install Xcode Command Line Tools with macOS 15 SDK."
+        echo "  Zig may fail to link. Install Xcode Command Line Tools with macOS 15 SDK."
         return
     fi
 
@@ -97,6 +142,15 @@ WRAPPER
     echo "macOS 26+ workaround: using ${sdk15}"
 }
 
+# ブランチ名を ref に指定した場合、checkout だけでは既にそのブランチに
+# いるときに古いコミットのままになる。リモートの最新へ fast-forward する。
+# タグ・コミットハッシュ指定時は該当ブランチが無いので何もしない。
+fast_forward_branch() {
+    git -C "$GHOSTTY_SRC" show-ref --verify --quiet "refs/heads/${GHOSTTY_REF}" || return 0
+    git -C "$GHOSTTY_SRC" show-ref --verify --quiet "refs/remotes/origin/${GHOSTTY_REF}" || return 0
+    git -C "$GHOSTTY_SRC" merge --ff-only "origin/${GHOSTTY_REF}"
+}
+
 fetch_source() {
     if [[ "$CLEAN" == true && -d "$GHOSTTY_SRC" ]]; then
         echo "Cleaning ghostty source..."
@@ -107,6 +161,7 @@ fetch_source() {
         echo "Updating ghostty source (ref: ${GHOSTTY_REF})..."
         git -C "$GHOSTTY_SRC" fetch --tags --force origin
         git -C "$GHOSTTY_SRC" checkout "$GHOSTTY_REF"
+        fast_forward_branch
         git -C "$GHOSTTY_SRC" submodule update --init --recursive
     else
         echo "Cloning ghostty (ref: ${GHOSTTY_REF})..."
@@ -115,6 +170,8 @@ fetch_source() {
         git -C "$GHOSTTY_SRC" checkout "$GHOSTTY_REF"
         git -C "$GHOSTTY_SRC" submodule update --init --recursive
     fi
+
+    echo "ghostty revision: $(git -C "$GHOSTTY_SRC" rev-parse --short HEAD)"
 }
 
 build_xcframework() {
@@ -163,6 +220,8 @@ main() {
 
     check_prerequisites
     fetch_source
+    check_zig_version
+    setup_metal_toolchain
     setup_sdk_workaround
     build_xcframework
 
