@@ -4,7 +4,7 @@ import AppKit
 ///
 /// スクロールホイールは libghostty が直接処理するため `NSScrollView` をバイパスし、
 /// スクロールバーのサムドラッグのみ `NSScrollView` 経由で処理する。
-public class ScrollableTerminalView: NSView {
+public class ScrollableTerminalView: NSView { // swiftlint:disable:this type_body_length
   public let terminalView: TerminalView
   private let scrollView: NonScrollingScrollView
   private let documentView: NSView
@@ -16,6 +16,12 @@ public class ScrollableTerminalView: NSView {
   private var scrollbarLen: UInt64 = 0
   private var isLiveScrolling = false
   private var lastSentRow: Int?
+  private var childExitedBanner: ChildExitedBannerView?
+
+  /// 子プロセス終了バナーの高さ。
+  private static let bannerHeight: CGFloat = 24
+  /// この時間以下で終了した場合は異常終了とみなす。
+  private static let abnormalRuntimeThresholdMs: UInt64 = 250
 
   public var showsScrollbar: Bool = true {
     didSet {
@@ -76,6 +82,9 @@ public class ScrollableTerminalView: NSView {
     }
     terminalView.onCellSizeChange = { [weak self] width, height in
       self?.handleCellSizeChange(width: width, height: height)
+    }
+    terminalView.onChildExited = { [weak self] exitCode, runtimeMs in
+      self?.showChildExitedBanner(exitCode: exitCode, runtimeMs: runtimeMs)
     }
 
     addObservers()
@@ -143,6 +152,7 @@ public class ScrollableTerminalView: NSView {
     observers.removeAll()
     terminalView.onScrollbarUpdate = nil
     terminalView.onCellSizeChange = nil
+    terminalView.onChildExited = nil
   }
 
   // MARK: - Layout
@@ -154,6 +164,10 @@ public class ScrollableTerminalView: NSView {
     documentView.frame.size.width = scrollView.contentSize.width
     synchronizeScrollView()
     synchronizeSurfaceView()
+    if let banner = childExitedBanner {
+      // isFlipped が true のため y = 0 が上端。
+      banner.frame = NSRect(x: 0, y: 0, width: bounds.width, height: Self.bannerHeight)
+    }
   }
 
   // MARK: - Scrollbar State
@@ -208,6 +222,30 @@ public class ScrollableTerminalView: NSView {
     return documentGridHeight + padding
   }
 
+  // MARK: - Child Exited Banner
+
+  private func showChildExitedBanner(exitCode: UInt32, runtimeMs: UInt64) {
+    let isAbnormal = runtimeMs <= Self.abnormalRuntimeThresholdMs
+    let isError = exitCode != 0 || isAbnormal
+
+    let reason = if isAbnormal {
+      "Process exited after \(runtimeMs)ms"
+    } else if exitCode != 0 {
+      "Process exited with code \(exitCode)"
+    } else {
+      "Process exited"
+    }
+
+    childExitedBanner?.removeFromSuperview()
+    let banner = ChildExitedBannerView(
+      text: "\(reason). Press any key to close the terminal.",
+      isError: isError
+    )
+    childExitedBanner = banner
+    addSubview(banner)
+    needsLayout = true
+  }
+
   // MARK: - Legacy Scroller Support
 
   override public func updateTrackingAreas() {
@@ -227,6 +265,46 @@ public class ScrollableTerminalView: NSView {
   override public func mouseMoved(with event: NSEvent) {
     guard NSScroller.preferredScrollerStyle == .legacy else { return }
     scrollView.flashScrollers()
+  }
+}
+
+// MARK: - ChildExitedBannerView
+
+private class ChildExitedBannerView: NSView {
+  private let label: NSTextField
+
+  init(text: String, isError: Bool) {
+    label = NSTextField(labelWithString: text)
+    super.init(frame: .zero)
+    wantsLayer = true
+    // 半透明にするとターミナル1行目の文字が透けて読めなくなるため不透明にする。
+    layer?.backgroundColor = isError
+      ? NSColor.systemRed.cgColor
+      : NSColor.windowBackgroundColor.cgColor
+    label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+    label.textColor = isError ? .white : .labelColor
+    label.alignment = .center
+    label.lineBreakMode = .byTruncatingTail
+    addSubview(label)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError()
+  }
+
+  override var isFlipped: Bool {
+    true
+  }
+
+  /// マウスイベントは下のターミナルへ透過させる。
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    nil
+  }
+
+  override func layout() {
+    super.layout()
+    label.frame = bounds.insetBy(dx: 8, dy: 4)
   }
 }
 

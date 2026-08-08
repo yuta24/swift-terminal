@@ -5,6 +5,15 @@ import GhosttyKit
 
 extension TerminalView {
   override public func keyDown(with event: NSEvent) {
+    // 子プロセス終了後は任意のキーでサーフェスをクローズする。
+    //
+    // `ghostty_surface_request_close` は子プロセス終了後のサーフェスでは
+    // close コールバックを発火しないため、libghostty を経由せず直接通知する。
+    if isChildExited {
+      onClose?()
+      return
+    }
+
     guard let surface else {
       interpretKeyEvents([event])
       return
@@ -13,19 +22,8 @@ extension TerminalView {
     let mods = translateModifiers(event.modifierFlags)
     let translationMods = ghostty_surface_key_translation_mods(surface, mods)
 
-    if markedTextStorage.length == 0 {
-      var input = ghostty_input_key_s()
-      input.action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
-      input.mods = translationMods
-      input.consumed_mods = GHOSTTY_MODS_NONE
-      input.keycode = UInt32(event.keyCode)
-      input.composing = false
-
-      var flags = GHOSTTY_BINDING_FLAGS_CONSUMED
-      if ghostty_surface_key_is_binding(surface, input, &flags) {
-        _ = ghostty_surface_key(surface, input)
-        return
-      }
+    if consumeAsBinding(event, surface: surface, translationMods: translationMods) {
+      return
     }
 
     let markedTextBefore = markedTextStorage.length > 0
@@ -62,8 +60,31 @@ extension TerminalView {
     }
   }
 
+  /// キーイベントが libghostty のキーバインドとして消費された場合に `true` を返す。
+  ///
+  /// IME の未確定テキストがある間はバインドを評価しない。
+  private func consumeAsBinding(
+    _ event: NSEvent,
+    surface: ghostty_surface_t,
+    translationMods: ghostty_input_mods_e
+  ) -> Bool {
+    guard markedTextStorage.length == 0 else { return false }
+
+    var input = ghostty_input_key_s()
+    input.action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
+    input.mods = translationMods
+    input.consumed_mods = GHOSTTY_MODS_NONE
+    input.keycode = UInt32(event.keyCode)
+    input.composing = false
+
+    var flags = GHOSTTY_BINDING_FLAGS_CONSUMED
+    guard ghostty_surface_key_is_binding(surface, input, &flags) else { return false }
+    _ = ghostty_surface_key(surface, input)
+    return true
+  }
+
   override public func keyUp(with event: NSEvent) {
-    guard let surface else { return }
+    guard !isChildExited, let surface else { return }
 
     var input = ghostty_input_key_s()
     input.action = GHOSTTY_ACTION_RELEASE

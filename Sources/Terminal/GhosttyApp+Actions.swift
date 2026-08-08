@@ -195,6 +195,16 @@ extension GhosttyApp {
         }
       }
       return true
+    case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
+      withSurfaceView(target) { view in
+        let ce = action.action.child_exited
+        DispatchQueue.main.async { @Sendable in
+          MainActor.assumeIsolated {
+            view.handleChildExited(exitCode: ce.exit_code, runtimeMs: ce.timetime_ms)
+          }
+        }
+      }
+      return true
     case GHOSTTY_ACTION_SIZE_LIMIT,
          GHOSTTY_ACTION_INITIAL_SIZE,
          GHOSTTY_ACTION_RENDERER_HEALTH:

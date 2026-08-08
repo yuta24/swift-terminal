@@ -47,8 +47,15 @@ public class TerminalView: NSView { // swiftlint:disable:this type_body_length
     ((UInt64, UInt64, UInt64) -> Void)?
   /// セルサイズが変更されたときに呼ばれるコールバック (バッキングピクセル単位)。
   nonisolated(unsafe) public var onCellSizeChange: ((UInt32, UInt32) -> Void)?
+  /// 子プロセスが終了し UI 通知が必要なときに呼ばれるコールバック。
+  nonisolated(unsafe) public var onChildExited: ((UInt32, UInt64) -> Void)?
   /// サーフェス作成時に使用する初期作業ディレクトリ。
   public var initialWorkingDirectory: String?
+
+  /// 子プロセスが終了し「任意のキーでクローズ」待ちの状態かどうか。
+  public var isChildExited: Bool {
+    childExited
+  }
 
   /// フォアグラウンドプロセスの作業ディレクトリを返す。
   /// `proc_pidinfo` を使用して PID から CWD を取得する。
@@ -79,6 +86,8 @@ public class TerminalView: NSView { // swiftlint:disable:this type_body_length
   private var wantsSurfaceFocus = false
   /// teardown 後に遅延 lifecycle callback から surface が再作成されるのを防ぐ。
   private var isTornDown = false
+  /// ``isChildExited`` のバッキングストア。
+  private var childExited = false
 
   /// 現在のマウスカーソル形状。
   var currentCursor: NSCursor = .iBeam
@@ -218,6 +227,15 @@ public class TerminalView: NSView { // swiftlint:disable:this type_body_length
   public func setFocus(_ focused: Bool) {
     wantsSurfaceFocus = focused
     applyResolvedFocus()
+  }
+
+  /// 子プロセスの終了を記録し、``onChildExited`` で UI に通知する。
+  ///
+  /// ウィンドウに載っていない（破棄途中の）ビューでは通知しない。
+  func handleChildExited(exitCode: UInt32, runtimeMs: UInt64) {
+    guard window != nil, !childExited else { return }
+    childExited = true
+    onChildExited?(exitCode, runtimeMs)
   }
 
   // MARK: - Private
