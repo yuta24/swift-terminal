@@ -98,50 +98,6 @@ setup_metal_toolchain() {
     echo "  Install it with: xcodebuild -downloadComponent MetalToolchain"
 }
 
-# macOS 26+ では Zig の内蔵リンカーが SDK の tbd ファイルを正しく解析できない。
-# xcrun ラッパーで macOS 15 SDK を返すことで回避する。
-# Zig 0.15.x 向けの回避策だが 0.16.0 でも有効のままビルドが通っている
-# （0.16.0 で不要になったかは未検証）。
-setup_sdk_workaround() {
-    local macos_major
-    macos_major=$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)
-
-    if [[ "${macos_major:-0}" -lt 26 ]]; then
-        return
-    fi
-
-    local sdk15=""
-    for candidate in \
-        /Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk \
-        /Library/Developer/CommandLineTools/SDKs/MacOSX15.sdk; do
-        if [[ -d "$candidate" ]]; then
-            sdk15="$candidate"
-            break
-        fi
-    done
-
-    if [[ -z "$sdk15" ]]; then
-        echo "Warning: macOS 26+ detected but no macOS 15 SDK found."
-        echo "  Zig may fail to link. Install Xcode Command Line Tools with macOS 15 SDK."
-        return
-    fi
-
-    local wrapper_dir="${GHOSTTY_SRC}/.xcrun-wrapper"
-    mkdir -p "$wrapper_dir"
-    cat > "${wrapper_dir}/xcrun" << WRAPPER
-#!/bin/bash
-if [[ "\$*" == *"--show-sdk-path"* ]]; then
-    echo "${sdk15}"
-else
-    /usr/bin/xcrun "\$@"
-fi
-WRAPPER
-    chmod +x "${wrapper_dir}/xcrun"
-
-    export PATH="${wrapper_dir}:${PATH}"
-    echo "macOS 26+ workaround: using ${sdk15}"
-}
-
 # ブランチ名を ref に指定した場合、checkout だけでは既にそのブランチに
 # いるときに古いコミットのままになる。リモートの最新へ fast-forward する。
 # タグ・コミットハッシュ指定時は該当ブランチが無いので何もしない。
@@ -222,7 +178,6 @@ main() {
     fetch_source
     check_zig_version
     setup_metal_toolchain
-    setup_sdk_workaround
     build_xcframework
 
     echo ""
