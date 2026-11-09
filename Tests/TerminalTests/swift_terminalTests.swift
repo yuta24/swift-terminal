@@ -1,5 +1,5 @@
 import AppKit
-import GhosttyKit
+import GhosttyVt
 @testable import Terminal
 import Testing
 
@@ -35,7 +35,7 @@ struct TranslateKeyCodeTests {
     (UInt16(0x2D), GHOSTTY_KEY_N),
     (UInt16(0x2E), GHOSTTY_KEY_M)
   ])
-  func letters(keyCode: UInt16, expected: ghostty_input_key_e) {
+  func letters(keyCode: UInt16, expected: GhosttyKey) {
     #expect(translateKeyCode(keyCode) == expected)
   }
 
@@ -51,7 +51,7 @@ struct TranslateKeyCodeTests {
     (UInt16(0x19), GHOSTTY_KEY_DIGIT_9),
     (UInt16(0x1D), GHOSTTY_KEY_DIGIT_0),
   ])
-  func digits(keyCode: UInt16, expected: ghostty_input_key_e) {
+  func digits(keyCode: UInt16, expected: GhosttyKey) {
     #expect(translateKeyCode(keyCode) == expected)
   }
 
@@ -68,7 +68,7 @@ struct TranslateKeyCodeTests {
     (UInt16(0x2F), GHOSTTY_KEY_PERIOD),
     (UInt16(0x32), GHOSTTY_KEY_BACKQUOTE),
   ])
-  func punctuation(keyCode: UInt16, expected: ghostty_input_key_e) {
+  func punctuation(keyCode: UInt16, expected: GhosttyKey) {
     #expect(translateKeyCode(keyCode) == expected)
   }
 
@@ -80,7 +80,7 @@ struct TranslateKeyCodeTests {
     (UInt16(0x35), GHOSTTY_KEY_ESCAPE),
     (UInt16(0x75), GHOSTTY_KEY_DELETE),
   ])
-  func functionalKeys(keyCode: UInt16, expected: ghostty_input_key_e) {
+  func functionalKeys(keyCode: UInt16, expected: GhosttyKey) {
     #expect(translateKeyCode(keyCode) == expected)
   }
 
@@ -96,7 +96,7 @@ struct TranslateKeyCodeTests {
     (UInt16(0x3E), GHOSTTY_KEY_CONTROL_RIGHT),
     (UInt16(0x3F), GHOSTTY_KEY_FN),
   ])
-  func modifierKeys(keyCode: UInt16, expected: ghostty_input_key_e) {
+  func modifierKeys(keyCode: UInt16, expected: GhosttyKey) {
     #expect(translateKeyCode(keyCode) == expected)
   }
 
@@ -110,7 +110,7 @@ struct TranslateKeyCodeTests {
     (UInt16(0x7D), GHOSTTY_KEY_ARROW_DOWN),
     (UInt16(0x7E), GHOSTTY_KEY_ARROW_UP),
   ])
-  func navigationKeys(keyCode: UInt16, expected: ghostty_input_key_e) {
+  func navigationKeys(keyCode: UInt16, expected: GhosttyKey) {
     #expect(translateKeyCode(keyCode) == expected)
   }
 
@@ -136,7 +136,7 @@ struct TranslateKeyCodeTests {
     (UInt16(0x50), GHOSTTY_KEY_F19),
     (UInt16(0x5A), GHOSTTY_KEY_F20),
   ])
-  func functionKeys(keyCode: UInt16, expected: ghostty_input_key_e) {
+  func functionKeys(keyCode: UInt16, expected: GhosttyKey) {
     #expect(translateKeyCode(keyCode) == expected)
   }
 
@@ -160,7 +160,7 @@ struct TranslateKeyCodeTests {
     (UInt16(0x4E), GHOSTTY_KEY_NUMPAD_SUBTRACT),
     (UInt16(0x51), GHOSTTY_KEY_NUMPAD_EQUAL),
   ])
-  func numpadKeys(keyCode: UInt16, expected: ghostty_input_key_e) {
+  func numpadKeys(keyCode: UInt16, expected: GhosttyKey) {
     #expect(translateKeyCode(keyCode) == expected)
   }
 
@@ -184,65 +184,65 @@ struct TranslateModifiersTests {
   @Test("No modifiers")
   func noModifiers() {
     let result = translateModifiers(NSEvent.ModifierFlags())
-    #expect(result == GHOSTTY_MODS_NONE)
+    #expect(result == 0)
   }
 
   @Test("Single modifier: shift")
   func shiftOnly() {
     let result = translateModifiers(.shift)
-    #expect(result.rawValue & GHOSTTY_MODS_SHIFT.rawValue != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_SHIFT) != 0)
   }
 
   @Test("Single modifier: control")
   func controlOnly() {
     let result = translateModifiers(.control)
-    #expect(result.rawValue & GHOSTTY_MODS_CTRL.rawValue != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_CTRL) != 0)
   }
 
   @Test("Single modifier: option")
   func optionOnly() {
     let result = translateModifiers(.option)
-    #expect(result.rawValue & GHOSTTY_MODS_ALT.rawValue != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_ALT) != 0)
   }
 
   @Test("Single modifier: command")
   func commandOnly() {
     let result = translateModifiers(.command)
-    #expect(result.rawValue & GHOSTTY_MODS_SUPER.rawValue != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_SUPER) != 0)
   }
 
   @Test("Single modifier: capsLock")
   func capsLockOnly() {
     let result = translateModifiers(.capsLock)
-    #expect(result.rawValue & GHOSTTY_MODS_CAPS.rawValue != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_CAPS_LOCK) != 0)
   }
 
   @Test("Combined modifiers: shift + command")
   func shiftCommand() {
     let result = translateModifiers([.shift, .command])
-    #expect(result.rawValue & GHOSTTY_MODS_SHIFT.rawValue != 0)
-    #expect(result.rawValue & GHOSTTY_MODS_SUPER.rawValue != 0)
-    #expect(result.rawValue & GHOSTTY_MODS_CTRL.rawValue == 0)
-    #expect(result.rawValue & GHOSTTY_MODS_ALT.rawValue == 0)
+    #expect(result & UInt16(GHOSTTY_MODS_SHIFT) != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_SUPER) != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_CTRL) == 0)
+    #expect(result & UInt16(GHOSTTY_MODS_ALT) == 0)
   }
 
   @Test("Combined modifiers: control + option + shift")
   func controlOptionShift() {
     let result = translateModifiers([.control, .option, .shift])
-    #expect(result.rawValue & GHOSTTY_MODS_SHIFT.rawValue != 0)
-    #expect(result.rawValue & GHOSTTY_MODS_CTRL.rawValue != 0)
-    #expect(result.rawValue & GHOSTTY_MODS_ALT.rawValue != 0)
-    #expect(result.rawValue & GHOSTTY_MODS_SUPER.rawValue == 0)
+    #expect(result & UInt16(GHOSTTY_MODS_SHIFT) != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_CTRL) != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_ALT) != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_SUPER) == 0)
   }
 
   @Test("All modifiers combined")
   func allModifiers() {
     let result = translateModifiers([.shift, .control, .option, .command, .capsLock])
-    #expect(result.rawValue & GHOSTTY_MODS_SHIFT.rawValue != 0)
-    #expect(result.rawValue & GHOSTTY_MODS_CTRL.rawValue != 0)
-    #expect(result.rawValue & GHOSTTY_MODS_ALT.rawValue != 0)
-    #expect(result.rawValue & GHOSTTY_MODS_SUPER.rawValue != 0)
-    #expect(result.rawValue & GHOSTTY_MODS_CAPS.rawValue != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_SHIFT) != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_CTRL) != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_ALT) != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_SUPER) != 0)
+    #expect(result & UInt16(GHOSTTY_MODS_CAPS_LOCK) != 0)
   }
 }
 
@@ -323,7 +323,7 @@ struct PerformanceTests {
 
     let elapsed = clock.measure {
       for i in 0 ..< iterations {
-        accumulator &+= translateModifiers(flagSets[i % flagSets.count]).rawValue
+        accumulator &+= UInt32(translateModifiers(flagSets[i % flagSets.count]))
       }
     }
 

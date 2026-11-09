@@ -15,12 +15,14 @@ let package = Package(
   ],
   targets: [
     .binaryTarget(
-      name: "GhosttyKit",
-      path: "vendor/GhosttyKit.xcframework"
+      name: "GhosttyVt",
+      path: "vendor/ghostty-vt.xcframework"
     ),
+    .target(name: "CTerminalPTY"),
+    .target(name: "TerminalSession", dependencies: ["GhosttyVt", "CTerminalPTY"]),
     .target(
       name: "Terminal",
-      dependencies: ["GhosttyKit"],
+      dependencies: ["GhosttyVt", "TerminalSession"],
       resources: [
         .copy("Resources/ghostty-resources")
       ],
@@ -28,17 +30,15 @@ let package = Package(
         .enableUpcomingFeature("ApproachableConcurrency")
       ],
       linkerSettings: [
-        .linkedLibrary("c++"),
+        .linkedFramework("CoreText"),
         .linkedFramework("Carbon"),
         .linkedFramework("CoreGraphics"),
-        .linkedFramework("IOSurface"),
-        .linkedFramework("Metal"),
         .linkedFramework("QuartzCore")
       ]
     ),
     .testTarget(
       name: "TerminalTests",
-      dependencies: ["Terminal"],
+      dependencies: ["Terminal", "TerminalSession"],
       swiftSettings: [
         .enableUpcomingFeature("ApproachableConcurrency")
       ]

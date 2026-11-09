@@ -108,7 +108,7 @@ final class AppSettings {
     SettingsStore.save(snapshot())
   }
 
-  /// Ghostty 形式の一時ファイルを生成し、`ghostty_app_update_config` で適用する。
+  /// Ghostty 形式の一時ファイルを生成し、Terminal の設定ファサードで適用する。
   func applyToGhostty() {
     let lines = ghosttyConfigLines()
     guard !lines.isEmpty else {

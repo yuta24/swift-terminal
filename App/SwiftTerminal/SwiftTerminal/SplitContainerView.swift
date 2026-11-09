@@ -1,5 +1,4 @@
 import AppKit
-import GhosttyKit
 import Terminal
 
 /// ``SplitNode`` ツリーに基づいてペインをレイアウトする NSView。

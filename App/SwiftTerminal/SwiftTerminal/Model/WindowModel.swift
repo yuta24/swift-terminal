@@ -1,5 +1,4 @@
 import Foundation
-import GhosttyKit
 import Terminal
 
 /// 単一ウィンドウ内のタブ（セッション）群を管理するモデル。

@@ -1,10 +1,10 @@
 import AppKit
-import GhosttyKit
+import GhosttyVt
 
 /// macOS のハードウェアキーコードを libghostty のキー列挙値に変換する。
 /// - Parameter keyCode: `NSEvent.keyCode` の値。
-/// - Returns: 対応する `ghostty_input_key_e`。不明なキーの場合は `GHOSTTY_KEY_UNIDENTIFIED`。
-func translateKeyCode(_ keyCode: UInt16) -> ghostty_input_key_e { // swiftlint:disable:this function_body_length
+/// - Returns: 対応する `GhosttyKey`。不明なキーの場合は `GHOSTTY_KEY_UNIDENTIFIED`。
+func translateKeyCode(_ keyCode: UInt16) -> GhosttyKey { // swiftlint:disable:this function_body_length
   switch keyCode {
   // Letters
   case 0x00: GHOSTTY_KEY_A
@@ -150,13 +150,13 @@ extension NSEvent {
 
 /// macOS の修飾キーフラグを libghostty の修飾キービットマスクに変換する。
 /// - Parameter flags: `NSEvent.modifierFlags` の値。
-/// - Returns: 対応する `ghostty_input_mods_e`。
-func translateModifiers(_ flags: NSEvent.ModifierFlags) -> ghostty_input_mods_e {
-  var mods = Int32(GHOSTTY_MODS_NONE.rawValue)
-  if flags.contains(.shift) { mods |= Int32(GHOSTTY_MODS_SHIFT.rawValue) }
-  if flags.contains(.control) { mods |= Int32(GHOSTTY_MODS_CTRL.rawValue) }
-  if flags.contains(.option) { mods |= Int32(GHOSTTY_MODS_ALT.rawValue) }
-  if flags.contains(.command) { mods |= Int32(GHOSTTY_MODS_SUPER.rawValue) }
-  if flags.contains(.capsLock) { mods |= Int32(GHOSTTY_MODS_CAPS.rawValue) }
-  return ghostty_input_mods_e(rawValue: UInt32(mods))
+/// - Returns: 対応する `GhosttyMods`。
+func translateModifiers(_ flags: NSEvent.ModifierFlags) -> GhosttyMods {
+  var mods = Int32(0)
+  if flags.contains(.shift) { mods |= Int32(GHOSTTY_MODS_SHIFT) }
+  if flags.contains(.control) { mods |= Int32(GHOSTTY_MODS_CTRL) }
+  if flags.contains(.option) { mods |= Int32(GHOSTTY_MODS_ALT) }
+  if flags.contains(.command) { mods |= Int32(GHOSTTY_MODS_SUPER) }
+  if flags.contains(.capsLock) { mods |= Int32(GHOSTTY_MODS_CAPS_LOCK) }
+  return UInt16(mods)
 }
