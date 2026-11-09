@@ -23,7 +23,7 @@ libghostty-vt 1.0.0 ABI through `GhosttyVt`.
   Terminal's direction compatibility types instead of GhosttyKit imports.
   `GhosttyApp` remains a settings facade for fonts, themes, palette and command.
 - Build: pinned stable source revision, `ghostty-vt.xcframework` binary target,
-  repo-local mise Zig 0.16.0 pin, checksum-verified prebuilt option, and generated
+  repo-local mise Zig 0.17.1 pin, checksum-verified prebuilt option, and generated
   resources. The build wrapper now includes file-prefixed compiler/lint errors
   in its diagnostic filter.
 
@@ -42,15 +42,14 @@ search should be profiled with large workloads before claiming GPU-level speed.
 
 See the final task report for the exact final commands and commit list.
 
-- `mise exec -- ./scripts/setup-libghostty.sh`: **FAIL**, intentionally stops
-  because stable vt-1.0.0 requires Zig 0.17.x and the task requests Zig 0.16.0.
-  This was verified against upstream's tag and packaging documentation. The
-  requested toolchain pin was retained; upstream's check was not bypassed.
+- `mise exec -- ./scripts/setup-libghostty.sh`: **PASS** with Zig 0.17.1 (mise pin).
+  Earlier this failed under the previous 0.16.0 pin, which could not compile
+  stable vt-1.0.0. Upstream's version check was not bypassed.
 - `mise exec -- ./scripts/setup-libghostty.sh --prebuilt`: **PASS**, official
-  1.0.0 artifact SHA-256 verified, resources regenerated using Zig 0.16.0.
+  1.0.0 artifact SHA-256 verified. Resources are regenerated with the mise Zig.
 - `./scripts/build.sh`: **PASS**, Debug app build and repository lint/format checks.
   One pre-existing unused `oldNode` warning remains in SplitContainerView.
-- `./scripts/test.sh`: **PASS**, 79 tests in 15 suites. Existing API tests plus VT streaming, Unicode, colors,
+- `./scripts/test.sh`: **PASS** (via `xcrun swift test`), 79 tests in 15 suites. A bare `swift` from Swiftly 6.3.3 on PATH fails with unknown `-target-arch-variant`. Existing API tests plus VT streaming, Unicode, colors,
   screen/scrollback, alternate screen, resize, OSC events/duration, query replies,
   selection/search, key/paste/mouse/focus encoders, real PTY spawn/input/exit,
   close/reaping, real Vim startup/edit/resize/exit, and offscreen renderer/IME.
@@ -62,9 +61,8 @@ See the final task report for the exact final commands and commit list.
 
 ## Known gaps and follow-up
 
-- Source build verification is blocked on the incompatible Zig requirements.
-  Resolve whether to adopt Zig 0.17.x, then run the default setup/build/tests.
-  The tested binary is the official stable release, not a locally built library.
+- Source build verification now uses a locally built libghostty-vt 1.0.0 with
+  Zig 0.17.1, in addition to the official prebuilt artifact.
 - General Ghostty configuration, includes, custom keybindings and actions are
   not reproduced. The font, color/theme/palette and command settings exposed by
   this app work. Named themes and plain color files are supported; automatic

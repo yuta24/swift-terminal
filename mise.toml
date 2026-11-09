@@ -1,4 +1,4 @@
 [tools]
-zig = "0.16.0"
+zig = "0.17.1"
 swiftformat = { version = "0.61.1", no_app = true, rename_exe = "swiftformat" }
 swiftlint = "0.63.3"

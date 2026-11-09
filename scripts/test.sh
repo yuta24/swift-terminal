@@ -8,7 +8,9 @@ FILTER="${1:-}"
 
 cd "$PROJECT_ROOT"
 
-CMD=(swift test)
+# Use the selected Xcode toolchain. A Swiftly (or other) `swift` on PATH can
+# fail to compile this macOS project, e.g. with unknown -target-arch-variant.
+CMD=(xcrun swift test)
 if [[ -n "$FILTER" ]]; then
     CMD+=(--filter "$FILTER")
 fi

@@ -11,8 +11,8 @@ mise exec -- ./scripts/setup-libghostty.sh --prebuilt
 ```
 
 Do NOT invoke `xcodebuild` directly. Always use `scripts/build.sh`, which preserves
-its exit status and prints diagnostics. `swift build` / `swift test` are also
-available for the SPM library; prefer the scripts for task verification.
+its exit status and prints diagnostics. `scripts/test.sh` runs `xcrun swift test`
+so Xcode's Swift is used, not a Swiftly or other toolchain `swift` on PATH.
 
 ## Dependency and prerequisites
 
@@ -21,15 +21,13 @@ It exposes the stable libghostty-vt C ABI through `ghostty/vt.h`, pinned to
 **vt-1.0.0**, commit `0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec`.
 GhosttyKit and Ghostty's internal `ghostty.h` app/surface API are not used.
 
-**Version conflict:** this repository retains the requested mise pin of Zig
-**0.16.0**, but upstream vt-1.0.0 requires **0.17.x**. The source build command
-`mise exec -- ./scripts/setup-libghostty.sh` therefore fails explicitly with this
-pin. Do not silently patch upstream's version check or use an unstable commit.
-Until the toolchain requirement is resolved, use `--prebuilt`, which downloads
-upstream's official 1.0.0 xcframework and verifies its pinned SHA-256. Its small
-terminfo generator works with Zig 0.16.0. All Zig commands use `mise exec --`.
-Source builds use `zig build -Demit-lib-vt=true -Demit-xcframework=true` and need
-Xcode's Apple SDKs, but do not need the Metal toolchain.
+The mise pin is **Zig 0.17.1**, which satisfies upstream vt-1.0.0's **0.17.x**
+requirement. Source builds use `mise exec -- ./scripts/setup-libghostty.sh`, which
+runs `zig build -Demit-lib-vt=true -Demit-xcframework=true` and needs Xcode's
+Apple SDKs, but not the Metal toolchain. `--prebuilt` remains available: it
+downloads upstream's official 1.0.0 xcframework and verifies its pinned SHA-256.
+Do not silently patch upstream's version check or use an unstable commit.
+All Zig commands use `mise exec --`.
 
 `Sources/Terminal/Resources/ghostty-resources/` is **generated output**. Never
 hand-edit it. The setup script regenerates terminfo from the pinned upstream

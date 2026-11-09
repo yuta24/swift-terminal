@@ -6,7 +6,7 @@ sidebar, search, appearance settings, and per-pane working directories.
 
 ```bash
 # Xcode and mise with the repo's tools must already be available.
-mise exec -- ./scripts/setup-libghostty.sh --prebuilt
+mise exec -- ./scripts/setup-libghostty.sh
 ./scripts/build.sh
 ./scripts/test.sh
 ```
@@ -16,12 +16,9 @@ pins the release revision and the official artifact's checksum; it regenerates
 shell integration, terminfo and themes. Never edit `ghostty-resources` by hand.
 No Metal toolchain or system-wide installation is needed.
 
-There is an upstream toolchain mismatch: **vt-1.0.0 requires Zig 0.17.x**, while
-the requested repository pin is **0.16.0**. The default source-build command,
-`mise exec -- ./scripts/setup-libghostty.sh`, reports this conflict and exits.
-Use `--prebuilt` with the current pin. Changing to Zig 0.17.x would allow the
-source-build path to run `zig build -Demit-lib-vt=true -Demit-xcframework=true`;
-that toolchain change has not been made.
+Source builds require **Zig 0.17.x** (the repo pins **0.17.1** in `mise.toml`)
+and run `zig build -Demit-lib-vt=true -Demit-xcframework=true`. `--prebuilt` can
+still download the official 1.0.0 xcframework and verify its checksum.
 
 The `TerminalSession` target owns the PTY and VT state using Foundation/Darwin.
 Its value-based protocol can later be implemented by a background daemon.

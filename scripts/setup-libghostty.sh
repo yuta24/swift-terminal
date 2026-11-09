@@ -17,7 +17,7 @@ Usage: $(basename "$0") [--ref REF] [--optimize OPT] [--clean] [--prebuilt]
 Build libghostty-vt (default vt-1.0.0) and regenerate bundled resources.
 All Zig commands run via mise exec --. No Metal toolchain is required.
 --prebuilt uses the checksum-pinned official 1.0.0 xcframework instead of compiling it.
-The stable 1.0.0 source requires Zig 0.17.x; the requested repo pin is 0.16.0.
+The stable 1.0.0 source requires Zig 0.17.x (pinned in mise.toml).
 HELP
 }
 while [[ $# -gt 0 ]]; do
@@ -63,7 +63,7 @@ else
   current=$(mise exec -- zig version)
   if [[ "${current%.*}" != "${required%.*}" ]]; then
     echo "Error: ${GHOSTTY_REF} requires Zig ${required%.*}.x; mise provides ${current}." >&2
-    echo "Zig 0.16.0 cannot compile the stable 1.0.0 release. Use --prebuilt or resolve the version requirement." >&2
+    echo "Use --prebuilt, or install a compatible Zig via mise." >&2
     exit 1
   fi
   (cd "$GHOSTTY_SRC" && mise exec -- zig build -Demit-lib-vt=true -Demit-xcframework=true -Doptimize="$OPTIMIZE")
@@ -74,8 +74,7 @@ rm -rf "$XCFRAMEWORK"
 cp -R "$built" "$XCFRAMEWORK"
 
 # Only generate resources here. These are upstream definitions, never edited output.
-# This small generator works with both Zig 0.16 and 0.17, even though the full
-# 1.0.0 library build requires 0.17.
+# Generate terminfo from the pinned upstream definition.
 terminfo="${PROJECT_ROOT}/.build/ghostty.terminfo"
 mise exec -- zig run --dep ghostty-terminfo \
   -Mroot="${SCRIPT_DIR}/generate-terminfo.zig" \
