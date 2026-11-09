@@ -1,7 +1,7 @@
 excluded:
   - .build
   - Frameworks
-  - GhosttyKit.xcframework
+  - vendor
 
 disabled_rules:
   - todo

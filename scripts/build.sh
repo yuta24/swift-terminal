@@ -13,7 +13,7 @@ xcodebuild \
     -scheme "$SCHEME" \
     -configuration "$CONFIGURATION" \
     build \
-    -quiet 2>&1 | grep -E "^(Build |error:|warning:|$)" || true
+    -quiet 2>&1 | grep -E "(Build |error:|warning:|BUILD FAILED|$)" || true
 EXIT_CODE=${PIPESTATUS[0]}
 set -eo pipefail
 
