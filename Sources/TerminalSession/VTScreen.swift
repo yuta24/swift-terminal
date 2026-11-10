@@ -13,14 +13,18 @@ final class VTScreen {
   var receive: (SessionEvent) -> Void = { _ in }
   var write: (Data) -> Void = { _ in }
   var commandStart: UInt64?
-  var selectionAnchor: GhosttyTrackedGridRef?
+  var selectionGesture: GhosttySelectionGesture?
+  var selectionAutoscroll = GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE
+  var selectionRectangle = false
+  var lastSelectionPosition = GhosttySurfacePosition(x: 0, y: 0)
   var pressedMouseButtons: Set<UInt32> = []
   var cellWidth = 8
   var cellHeight = 16
   var columns = 80
   var rowCount = 24
 
-  init(columns: Int = 80, rows: Int = 24) throws {
+  init(columns: Int = 80, rows: Int = 24,
+       scrollbackMaxBytes: Int = SessionConfiguration.defaultScrollbackMaxBytes) throws {
     var terminal: GhosttyTerminal?
     guard ghostty_terminal_new(nil, &terminal, UInt16(columns), UInt16(rows)) == GHOSTTY_SUCCESS,
           let terminal else { throw POSIXError(.ENOMEM) }
@@ -30,12 +34,15 @@ final class VTScreen {
     var cells: GhosttyRenderStateRowCells?
     var keyEncoder: GhosttyKeyEncoder?
     var mouseEncoder: GhosttyMouseEncoder?
+    var selectionGesture: GhosttySelectionGesture?
     ghostty_render_state_new(nil, &state)
     ghostty_render_state_row_iterator_new(nil, &iterator)
     ghostty_render_state_row_cells_new(nil, &cells)
     ghostty_key_encoder_new(nil, &keyEncoder)
     ghostty_mouse_encoder_new(nil, &mouseEncoder)
-    guard let state, let iterator, let cells, let keyEncoder, let mouseEncoder else {
+    ghostty_selection_gesture_new(nil, &selectionGesture)
+    guard let state, let iterator, let cells, let keyEncoder, let mouseEncoder, let selectionGesture else {
+      ghostty_selection_gesture_free(selectionGesture, terminal)
       ghostty_render_state_free(state)
       ghostty_render_state_row_iterator_free(iterator)
       ghostty_render_state_row_cells_free(cells)
@@ -49,15 +56,18 @@ final class VTScreen {
     self.cells = cells
     self.keyEncoder = keyEncoder
     self.mouseEncoder = mouseEncoder
+    self.selectionGesture = selectionGesture
     self.columns = columns
     rowCount = rows
+    var scrollbackBytes = max(0, scrollbackMaxBytes)
+    ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &scrollbackBytes)
     installCallbacks()
     configureColors([:])
   }
 
   deinit {
     ghostty_search_free(searchHandle)
-    ghostty_tracked_grid_ref_free(selectionAnchor)
+    ghostty_selection_gesture_free(selectionGesture, terminal)
     ghostty_mouse_encoder_free(mouseEncoder)
     ghostty_key_encoder_free(keyEncoder)
     ghostty_render_state_row_cells_free(cells)

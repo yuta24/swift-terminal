@@ -54,7 +54,7 @@ public final class PTYSession: TerminalSessionProtocol, @unchecked Sendable {
     try queue.sync {
       guard !started, !closed else { throw POSIXError(.EINVAL) }
       self.receive = receive
-      let screen = try VTScreen()
+      let screen = try VTScreen(scrollbackMaxBytes: configuration.scrollbackMaxBytes)
       self.screen = screen
       screen.receive = { [weak self] event in self?.receive?(event) }
       screen.write = { [weak self] bytes in self?.enqueueWrite(bytes) }
@@ -181,7 +181,9 @@ public final class PTYSession: TerminalSessionProtocol, @unchecked Sendable {
   }
 
   private func publish() {
-    guard dirty, let screen, !closed else { return }
+    guard let screen, !closed else { return }
+    if screen.tickSelectionAutoscroll() { dirty = true }
+    guard dirty else { return }
     dirty = false
     screen.updateSearch()
     receive?(.frame(screen.frame()))
@@ -252,8 +254,8 @@ extension PTYSession {
     mutate { $0.scroll(tag: GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW, value: row) }
   }
 
-  public func select(x: Int, y: Int, phase: Int, clicks: Int, rectangle: Bool) {
-    mutate { $0.select(x: x, y: y, phase: phase, clicks: clicks, rectangle: rectangle) }
+  public func select(_ input: TerminalSelectionInput) {
+    mutate { $0.select(input) }
   }
 
   public func selectAll() {

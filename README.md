@@ -22,6 +22,7 @@ still download the official 1.0.0 xcframework and verify its checksum.
 
 The `TerminalSession` target owns the PTY and VT state using Foundation/Darwin.
 Its value-based protocol can later be implemented by a background daemon.
+New sessions set a 10 MB scrollback cap (`GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES`).
 `TerminalView` draws cells with Core Text/Core Graphics and handles keyboard,
 IME, selection, clipboard, mouse reporting and scrolling. Call `teardown()`
 before discarding a terminal view. Existing `TerminalView`, `SplitNode` and
@@ -34,7 +35,7 @@ the app's existing callbacks.
 
 Known gaps: arbitrary Ghostty config/keybindings, OSC 52/5522 program clipboard
 access, Kitty/sixel image rendering, OSC 8 hyperlink metadata, advanced underline
-styles, drag autoscroll, and automatic elvish/nushell injection. Search currently
+styles, and automatic elvish/nushell injection. Search currently
 highlights the selected match and runs on the session queue. See the
 [migration report and PR description](docs/libghostty-vt-migration.md) for
 validation, renderer rationale and remaining work.

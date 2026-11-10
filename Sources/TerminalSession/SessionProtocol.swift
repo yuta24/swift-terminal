@@ -62,7 +62,7 @@ public protocol TerminalSessionProtocol: AnyObject, Sendable {
   func resize(columns: Int, rows: Int, cellWidth: Int, cellHeight: Int)
   func scroll(delta: Int)
   func scroll(toRow: Int)
-  func select(x: Int, y: Int, phase: Int, clicks: Int, rectangle: Bool)
+  func select(_ input: TerminalSelectionInput)
   func selectAll()
   func copySelection()
   func search(_ query: String?)
@@ -73,21 +73,56 @@ public protocol TerminalSessionProtocol: AnyObject, Sendable {
 }
 
 public struct SessionConfiguration: Sendable {
+  /// Ghostty's pre-compression default, 10 MB. libghostty-vt itself defaults to 10,000 bytes.
+  public static let defaultScrollbackMaxBytes = 10_000_000
   public var shell: String
   public var arguments: [String]?
   public var workingDirectory: String
   public var environment: [String: String]
   public var resourcesDirectory: String?
+  public var scrollbackMaxBytes: Int
   public init(shell: String = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh",
               arguments: [String]? = nil,
               workingDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path,
               environment: [String: String] = ProcessInfo.processInfo.environment,
-              resourcesDirectory: String? = nil) {
+              resourcesDirectory: String? = nil,
+              scrollbackMaxBytes: Int = defaultScrollbackMaxBytes) {
     self.shell = shell
     self.arguments = arguments
     self.workingDirectory = workingDirectory
     self.environment = environment
     self.resourcesDirectory = resourcesDirectory
+    self.scrollbackMaxBytes = scrollbackMaxBytes
+  }
+}
+
+extension TerminalSessionProtocol {
+  public func select(x: Int, y: Int, phase: Int, clicks: Int, rectangle: Bool) {
+    select(TerminalSelectionInput(x: x, y: y, phase: phase, clicks: clicks, rectangle: rectangle))
+  }
+}
+
+/// Pointer input for the libghostty-vt selection gesture.
+/// `phase` is 0 press, 1 drag, 2 release. Pixel positions are backing pixels
+/// relative to the top-left of the grid and may lie outside it to request autoscroll.
+public struct TerminalSelectionInput: Sendable {
+  public var x: Int
+  public var y: Int
+  public var phase: Int
+  public var clicks: Int
+  public var rectangle: Bool
+  public var pixelX: Double?
+  public var pixelY: Double?
+
+  public init(x: Int, y: Int, phase: Int, clicks: Int, rectangle: Bool,
+              pixelX: Double? = nil, pixelY: Double? = nil) {
+    self.x = x
+    self.y = y
+    self.phase = phase
+    self.clicks = clicks
+    self.rectangle = rectangle
+    self.pixelX = pixelX
+    self.pixelY = pixelY
   }
 }
 

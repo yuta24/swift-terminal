@@ -75,8 +75,11 @@ See the final task report for the exact final commands and commit list.
 - Curly/dotted/dashed underlines currently render as a straight underline;
   double underline is supported. Underline colors, text blink and overline are
   not yet rendered. Full accessibility text navigation also remains TODO. Cursor blink and its basic shapes are supported.
-- Drag selection works, including word/line clicks and rectangular selection,
-  but stationary-edge drag autoscroll and extended output gestures remain TODO.
+- Drag selection uses the libghostty-vt selection gesture API, including
+  stationary-edge autoscroll. Semantic command-output gestures remain TODO.
+- Sessions set `GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES` to 10,000,000
+  (10 MB), Ghostty's pre-compression default. The library default of 10,000
+  bytes is only about one page.
 - Search highlights the selected match; simultaneous highlights of all viewport
   matches and incremental time-budgeted searching remain TODO.
 - Automatic integration covers zsh/bash/fish. elvish/nushell and arbitrary

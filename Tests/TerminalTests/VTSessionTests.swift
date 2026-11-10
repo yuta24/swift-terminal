@@ -141,6 +141,44 @@ struct VTScreenTests {
     screen.search(nil)
     #expect(count == 0)
   }
+
+  @Test func defaultScrollbackRetainsHistory() throws {
+    let screen = try VTScreen(columns: 80, rows: 24)
+    var configured = 0
+    #expect(
+      ghostty_terminal_get(screen.terminal, GHOSTTY_TERMINAL_DATA_SCROLLBACK_MAX_BYTES, &configured)
+        == GHOSTTY_SUCCESS
+    )
+    #expect(configured == SessionConfiguration.defaultScrollbackMaxBytes)
+    screen.feed(Data((0 ..< 2000).map { "line\($0)\r\n" }.joined().utf8))
+    #expect(screen.frame().scrollTotal >= 2000)
+  }
+
+  @Test func selectionDragAutoscrollsIntoScrollback() throws {
+    let screen = try VTScreen(columns: 20, rows: 8)
+    var copied = ""
+    screen.receive = { event in
+      if case let .clipboard(value) = event { copied = value }
+    }
+    screen.feed(Data((0 ..< 40).map { "line\(String(format: "%02d", $0))\r\n" }.joined().utf8))
+    let bottom = screen.frame()
+    #expect(bottom.scrollOffset > 0)
+    screen.select(TerminalSelectionInput(x: 0, y: 0, phase: 0, clicks: 1, rectangle: false, pixelX: 1, pixelY: 1))
+    screen.select(TerminalSelectionInput(
+      x: 0, y: -1, phase: 1, clicks: 1, rectangle: false,
+      pixelX: 1, pixelY: -Double(screen.cellHeight)
+    ))
+    #expect(screen.selectionAutoscroll == GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_UP)
+    var ticks = 0
+    for _ in 0 ..< 16 where screen.tickSelectionAutoscroll() {
+      ticks += 1
+    }
+    #expect(ticks > 0)
+    let scrolled = screen.frame()
+    #expect(scrolled.scrollOffset < bottom.scrollOffset)
+    screen.copySelection()
+    #expect(!copied.isEmpty)
+  }
 }
 
 private final class SessionEvents: @unchecked Sendable {

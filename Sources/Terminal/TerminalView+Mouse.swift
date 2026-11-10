@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyVt
+import TerminalSession
 
 extension TerminalView {
   override public func updateTrackingAreas() {
@@ -29,6 +30,8 @@ extension TerminalView {
   override public func mouseUp(with event: NSEvent) {
     if reportsMouse(event) {
       reportMouse(event, button: GHOSTTY_MOUSE_BUTTON_LEFT, action: GHOSTTY_MOUSE_ACTION_RELEASE)
+    } else if mousePressed {
+      select(event, phase: 2)
     }
     mousePressed = false
   }
@@ -92,8 +95,12 @@ extension TerminalView {
 
   private func select(_ event: NSEvent, phase: Int) {
     let point = convert(event.locationInWindow, from: nil)
-    session?.select(x: Int(point.x / cellSize.width), y: Int(point.y / cellSize.height),
-                    phase: phase, clicks: event.clickCount, rectangle: event.modifierFlags.contains(.option))
+    let scale = window?.backingScaleFactor ?? 2
+    session?.select(TerminalSelectionInput(
+      x: Int(point.x / cellSize.width), y: Int(point.y / cellSize.height),
+      phase: phase, clicks: event.clickCount, rectangle: event.modifierFlags.contains(.option),
+      pixelX: point.x * scale, pixelY: point.y * scale
+    ))
   }
 
   private func url(at event: NSEvent) -> String? {

@@ -22,6 +22,7 @@ extension VTScreen {
         if written > 0, input.action != GHOSTTY_KEY_ACTION_RELEASE.rawValue {
           scroll(tag: GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, value: 0)
           ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, nil)
+          resetSelectionGesture()
         }
       }
     }
@@ -103,33 +104,146 @@ extension VTScreen {
   }
 
   func select(x: Int, y: Int, phase: Int, clicks: Int, rectangle: Bool) {
-    var ref = GhosttyGridRef()
-    guard ghostty_terminal_grid_ref(terminal, point(x: x, y: y), &ref) == GHOSTTY_SUCCESS else { return }
-    var selection = GhosttySelection()
-    if phase == 0 {
-      ghostty_tracked_grid_ref_free(selectionAnchor)
-      selectionAnchor = nil
-      ghostty_terminal_grid_ref_track(terminal, point(x: x, y: y), &selectionAnchor)
-      ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, nil)
-      if clicks >= 3 {
-        var options = GhosttyTerminalSelectLineOptions()
-        options.size = MemoryLayout<GhosttyTerminalSelectLineOptions>.stride
-        options.ref = ref
-        guard ghostty_terminal_select_line(terminal, &options, &selection) == GHOSTTY_SUCCESS else { return }
-      } else if clicks == 2 {
-        var options = GhosttyTerminalSelectWordOptions()
-        options.size = MemoryLayout<GhosttyTerminalSelectWordOptions>.stride
-        options.ref = ref
-        guard ghostty_terminal_select_word(terminal, &options, &selection) == GHOSTTY_SUCCESS else { return }
-      } else { return }
+    select(TerminalSelectionInput(x: x, y: y, phase: phase, clicks: clicks, rectangle: rectangle))
+  }
+
+  func select(_ input: TerminalSelectionInput) {
+    let x = input.x, y = input.y
+    // libghostty-vt includes a cell once the pointer crosses 60% of its width.
+    // Cell-index callers have no pointer, so press at 25% and drag at 75%.
+    let fraction = input.phase <= 0 ? 0.25 : 0.75
+    var position = GhosttySurfacePosition(
+      x: input.pixelX ?? (Double(x) + fraction) * Double(max(1, cellWidth)),
+      y: input.pixelY ?? (Double(y) + 0.5) * Double(max(1, cellHeight))
+    )
+    lastSelectionPosition = position
+    selectionRectangle = input.rectangle
+    if input.phase <= 0 {
+      selectionPress(x: x, y: y, clicks: input.clicks, rectangle: input.rectangle, position: &position)
+    } else if input.phase == 1 {
+      selectionDrag(x: x, y: y, rectangle: input.rectangle, position: &position)
     } else {
-      var anchor = GhosttyGridRef()
-      guard ghostty_tracked_grid_ref_snapshot(selectionAnchor, &anchor) == GHOSTTY_SUCCESS else { return }
-      selection.start = anchor
-      selection.end = ref
-      selection.rectangle = rectangle
+      selectionRelease(x: x, y: y)
     }
-    ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection)
+  }
+
+  func tickSelectionAutoscroll() -> Bool {
+    guard selectionAutoscroll != GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE else { return false }
+    guard let event = makeSelectionEvent(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_AUTOSCROLL_TICK) else {
+      return false
+    }
+    defer { ghostty_selection_gesture_event_free(event) }
+    let column = Int(lastSelectionPosition.x) / max(1, cellWidth)
+    var viewport = GhosttyPointCoordinate(
+      x: UInt16(clamping: max(0, min(columns - 1, column))),
+      y: UInt32(clamping: selectionAutoscroll == GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_UP
+        ? 0 : max(0, rowCount - 1))
+    )
+    var geometry = selectionGeometry()
+    var rectangle = selectionRectangle
+    var position = lastSelectionPosition
+    ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_VIEWPORT, &viewport)
+    ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY, &geometry)
+    ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_RECTANGLE, &rectangle)
+    ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &position)
+    return applySelectionEvent(event, install: true, stopOnNoValue: true)
+  }
+
+  func resetSelectionGesture() {
+    ghostty_selection_gesture_reset(selectionGesture, terminal)
+    selectionAutoscroll = GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE
+  }
+
+  private func selectionPress(x: Int, y: Int, clicks: Int, rectangle: Bool,
+                              position: inout GhosttySurfacePosition) {
+    var ref = GhosttyGridRef()
+    guard let event = makeSelectionEvent(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS),
+          ghostty_terminal_grid_ref(terminal, point(x: x, y: y), &ref) == GHOSTTY_SUCCESS else { return }
+    defer { ghostty_selection_gesture_event_free(event) }
+    var behaviors = GhosttySelectionGestureBehaviors()
+    behaviors.single_click = clicks >= 3 ? GHOSTTY_SELECTION_GESTURE_BEHAVIOR_LINE :
+      (clicks == 2 ? GHOSTTY_SELECTION_GESTURE_BEHAVIOR_WORD : GHOSTTY_SELECTION_GESTURE_BEHAVIOR_CELL)
+    behaviors.double_click = GHOSTTY_SELECTION_GESTURE_BEHAVIOR_WORD
+    behaviors.triple_click = GHOSTTY_SELECTION_GESTURE_BEHAVIOR_LINE
+    var rectangle = rectangle
+    ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref)
+    ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &position)
+    ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_BEHAVIORS, &behaviors)
+    ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_RECTANGLE, &rectangle)
+    ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, nil)
+    // Single click only plants an anchor; word/line clicks install a selection immediately.
+    _ = applySelectionEvent(event, install: clicks >= 2)
+  }
+
+  private func selectionDrag(x: Int, y: Int, rectangle: Bool,
+                             position: inout GhosttySurfacePosition) {
+    var ref = GhosttyGridRef()
+    guard let event = makeSelectionEvent(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG),
+          ghostty_terminal_grid_ref(terminal, point(x: x, y: y), &ref) == GHOSTTY_SUCCESS else { return }
+    defer { ghostty_selection_gesture_event_free(event) }
+    var geometry = selectionGeometry()
+    var rectangle = rectangle
+    ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref)
+    ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY, &geometry)
+    ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &position)
+    ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_RECTANGLE, &rectangle)
+    _ = applySelectionEvent(event, install: true)
+  }
+
+  private func selectionRelease(x: Int, y: Int) {
+    guard let event = makeSelectionEvent(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE) else { return }
+    defer { ghostty_selection_gesture_event_free(event) }
+    var ref = GhosttyGridRef()
+    if ghostty_terminal_grid_ref(terminal, point(x: x, y: y), &ref) == GHOSTTY_SUCCESS {
+      ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref)
+    }
+    _ = applySelectionEvent(event, install: false)
+    selectionAutoscroll = GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE
+  }
+
+  private func makeSelectionEvent(_ type: GhosttySelectionGestureEventType) -> GhosttySelectionGestureEvent? {
+    var event: GhosttySelectionGestureEvent?
+    guard ghostty_selection_gesture_event_new(nil, &event, type) == GHOSTTY_SUCCESS else { return nil }
+    return event
+  }
+
+  private func selectionGeometry() -> GhosttySelectionGestureGeometry {
+    GhosttySelectionGestureGeometry(
+      columns: UInt32(max(1, columns)),
+      cell_width: UInt32(max(1, cellWidth)),
+      padding_left: 0,
+      screen_height: UInt32(max(1, rowCount * cellHeight))
+    )
+  }
+
+  @discardableResult
+  private func applySelectionEvent(_ event: GhosttySelectionGestureEvent, install: Bool,
+                                   stopOnNoValue: Bool = false) -> Bool {
+    var selection = GhosttySelection()
+    let result = ghostty_selection_gesture_event(selectionGesture, terminal, event, &selection)
+    if result == GHOSTTY_SUCCESS, install {
+      ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection)
+    }
+    if result == GHOSTTY_NO_VALUE, stopOnNoValue {
+      selectionAutoscroll = GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE
+      return false
+    }
+    refreshSelectionAutoscroll()
+    return result == GHOSTTY_SUCCESS
+  }
+
+  private func refreshSelectionAutoscroll() {
+    var direction = GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE
+    if ghostty_selection_gesture_get(
+      selectionGesture,
+      terminal,
+      GHOSTTY_SELECTION_GESTURE_DATA_AUTOSCROLL,
+      &direction
+    ) == GHOSTTY_SUCCESS {
+      selectionAutoscroll = direction
+    } else {
+      selectionAutoscroll = GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE
+    }
   }
 
   func selectAll() {
