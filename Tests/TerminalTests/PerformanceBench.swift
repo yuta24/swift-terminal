@@ -68,7 +68,7 @@ private struct PerfCase: Codable {
 
 private func milliseconds(_ duration: Duration) -> Double {
   let parts = duration.components
-  return Double(parts.seconds) * 1_000 + Double(parts.attoseconds) / 1e15
+  return Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15
 }
 
 private func median(_ values: [Double]) -> Double {
@@ -82,7 +82,9 @@ private func median(_ values: [Double]) -> Double {
 }
 
 private func measure(iterations: Int, warmup: Int = 1, _ body: () throws -> Void) throws -> [Double] {
-  for _ in 0 ..< warmup { try body() }
+  for _ in 0 ..< warmup {
+    try body()
+  }
   var samples: [Double] = []
   samples.reserveCapacity(iterations)
   for _ in 0 ..< iterations {
@@ -112,12 +114,18 @@ private enum Workload: String, CaseIterable {
   private func line(index: Int, columns: Int) -> Data {
     switch self {
     case .ascii:
-      let payload = String(repeating: String(Character(UnicodeScalar(0x41 + (index % 26))!)), count: max(1, columns - 2))
+      let payload = String(
+        repeating: String(Character(UnicodeScalar(0x41 + (index % 26))!)),
+        count: max(1, columns - 2)
+      )
       return Data("\(payload)\r\n".utf8)
     case .ansi:
       let color = index % 256
       let style = index % 3 == 0 ? "1" : (index % 3 == 1 ? "3" : "0")
-      let payload = String(repeating: String(Character(UnicodeScalar(0x61 + (index % 26))!)), count: max(1, columns - 8))
+      let payload = String(
+        repeating: String(Character(UnicodeScalar(0x61 + (index % 26))!)),
+        count: max(1, columns - 8)
+      )
       return Data("\u{1b}[\(style);38;5;\(color)m\(payload)\u{1b}[0m\r\n".utf8)
     case .utf8:
       let glyphs = ["あ", "日", "本", "語", "漢", "字", "e\u{301}", "🙂"]
@@ -137,6 +145,7 @@ private enum Workload: String, CaseIterable {
 
 @Suite("Performance bench", .serialized, .enabled(if: benchEnabled))
 struct PerformanceBench {
+  // swiftlint:disable:next function_body_length
   @Test func throughputAndSnapshots() throws {
     let targetBytes = 8 * 1024 * 1024
     let sizes = [(80, 24), (120, 40)]
@@ -149,14 +158,16 @@ struct PerformanceBench {
 
         let feedSamples = try measure(iterations: 3) {
           let screen = try VTScreen(columns: columns, rows: rows)
-          for chunk in chunks { screen.feed(Data(chunk)) }
+          for chunk in chunks {
+            screen.feed(Data(chunk))
+          }
         }
         let feedMs = median(feedSamples)
         PerfStore.shared.add(PerfCase(
           name: "feed \(workload.rawValue) \(columns)x\(rows)",
           metrics: [
             "median_ms": feedMs,
-            "mb_s": (Double(payload.count) / 1_048_576) / (feedMs / 1_000),
+            "mb_s": (Double(payload.count) / 1_048_576) / (feedMs / 1000),
             "bytes": Double(payload.count)
           ],
           notes: ["mode": "vt parse only, 64KiB chunks, 3 iterations"]
@@ -179,7 +190,7 @@ struct PerformanceBench {
           name: "feed+60Hz snapshot \(workload.rawValue) \(columns)x\(rows)",
           metrics: [
             "median_ms": combinedMs,
-            "mb_s": (Double(payload.count) / 1_048_576) / (combinedMs / 1_000),
+            "mb_s": (Double(payload.count) / 1_048_576) / (combinedMs / 1000),
             "bytes": Double(payload.count)
           ],
           notes: ["mode": "feed 64KiB chunks and snapshot at most every 16ms"]
@@ -250,10 +261,11 @@ struct PerformanceBench {
     }
   }
 
+  // swiftlint:disable:next function_body_length
   @Test func searchScrollback() throws {
     let columns = 80
     let rows = 24
-    let lineCounts = [2_000, 10_000, 50_000]
+    let lineCounts = [2000, 10000, 50000]
     for lineCount in lineCounts {
       let screen = try VTScreen(columns: columns, rows: rows)
       var scrollbackBytes = 64 * 1024 * 1024
