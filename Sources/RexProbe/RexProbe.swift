@@ -89,7 +89,10 @@ struct RexProbe {
     } catch {
       failure = error
     }
-    _ = try? await creator.call("session.destroy", .object(["session_id": .string(sessionID)]))
+    // session.destroy requires this connection to be attached; the probe's own
+    // control client has already closed. Attach, then destroy, and surface errors.
+    _ = try await creator.call("session.attach", .object(["session_id": .string(sessionID)]))
+    _ = try await creator.call("session.destroy", .object(["session_id": .string(sessionID)]))
     print("destroyed temporary session \(sessionID)")
     await creator.close()
     if let failure { throw failure }
