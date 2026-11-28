@@ -10,12 +10,11 @@ public final class RexSessionLink: @unchecked Sendable {
   public enum Event: Sendable {
     /// A newer `session.view` (after `session_view_changed`, a gap, or a reconnect).
     case view(RexSessionView)
-    /// The control connection dropped; a reconnect is running.
+    /// The control connection dropped; a reconnect is running (until the link closes).
     case connectionLost
     /// A new control connection is up. `resumed` false means a new client (blocks must be claimed again
     /// and data streams are gone).
     case reconnected(resumed: Bool)
-    case reconnectFailed
     case blockClosed(String)
     case sessionDestroyed
   }

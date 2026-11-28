@@ -21,7 +21,7 @@ struct ProbeLayout: Equatable {
   private static func leaves(_ node: JSONValue) -> [String] {
     if let id = node["block_id"]?.string { return [id] }
     guard let split = node["split"] else { return [] }
-    return [split["before"], split["after"]].compactMap { $0 }.flatMap { leaves($0) }
+    return [split["before"], split["after"]].compactMap(\.self).flatMap { leaves($0) }
   }
 }
 
@@ -33,7 +33,9 @@ extension RexProbe {
     link.retain()
     var panes = [RexRemoteSession]()
     defer {
-      for pane in panes { pane.close() }
+      for pane in panes {
+        pane.close()
+      }
       link.release()
     }
     func layout(_ name: String, _ predicate: (ProbeLayout) -> Bool) async throws -> ProbeLayout {

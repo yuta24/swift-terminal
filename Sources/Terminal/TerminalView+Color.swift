@@ -25,6 +25,7 @@ extension TerminalView {
   override public func draw(_ dirtyRect: NSRect) {
     let dirtyRect = dirtyRect.intersection(bounds)
     guard !dirtyRect.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
+    defer { drawStatusBadge() }
     let background = terminalFrame?.background.nsColor ?? .black
     background.setFill()
     dirtyRect.fill()
@@ -79,6 +80,22 @@ extension TerminalView {
       rect.fill()
       drawText(markedTextStorage.string, in: rect, color: .textColor, flags: 1 << 8, context: context)
     }
+  }
+
+  /// The remote connection state in the top-right corner, over the grid.
+  private func drawStatusBadge() {
+    guard let statusText, !statusText.isEmpty else { return }
+    let attributes: [NSAttributedString.Key: Any] = [
+      .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+      .foregroundColor: NSColor.white
+    ]
+    let text = statusText as NSString
+    let size = text.size(withAttributes: attributes)
+    let badge = NSRect(x: bounds.maxX - size.width - 20, y: bounds.minY + 6,
+                       width: size.width + 12, height: size.height + 4)
+    NSColor.black.withAlphaComponent(0.6).setFill()
+    NSBezierPath(roundedRect: badge, xRadius: 5, yRadius: 5).fill()
+    text.draw(at: NSPoint(x: badge.minX + 6, y: badge.minY + 2), withAttributes: attributes)
   }
 
   var cursorRect: NSRect {

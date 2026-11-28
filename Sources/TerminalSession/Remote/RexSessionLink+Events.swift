@@ -73,7 +73,18 @@ extension RexSessionLink {
 
   // MARK: - Reconnect
 
-  /// The server keeps a dropped client for 60 seconds; attempts back off 0.5, 1, 2, 4, 8, 8, 8 s.
+  enum ReconnectOutcome {
+    case connected
+    case retry
+    /// The server no longer has the session (for example after it restarted).
+    case sessionGone
+  }
+
+  /// The server keeps a dropped client for 60 seconds. Attempts back off 0.5, 1, 2, 4, 8 s and
+  /// then go on every 8 s for as long as the link is open, so a server that was away longer (a
+  /// restart, a sleeping Mac) is picked up again as a new client. The token is sent every time;
+  /// once it has expired the server starts a new client (`resumed` false) and the link attaches
+  /// again.
   func controlLost(_ lost: RexControlClient) async {
     let current = state.withLock { state -> Bool in
       guard !state.closed, state.control === lost else { return false }
@@ -83,33 +94,50 @@ extension RexSessionLink {
     guard current, !Task.isCancelled else { return }
     count("control_lost")
     emit(.connectionLost)
-    for attempt in 1 ... Self.maxReconnectAttempts {
+    var attempt = 0
+    while true {
+      attempt += 1
       try? await Task.sleep(for: Self.backoff(attempt))
       guard !Task.isCancelled, state.withLock({ !$0.closed }) else { return }
-      if await reconnectControl() { return }
+      switch await reconnectControl() {
+      case .connected:
+        return
+      case .retry:
+        if attempt == Self.maxReconnectAttempts { count("control_reconnect_slow") }
+      case .sessionGone:
+        state.withLock { $0.failed = true }
+        emit(.sessionDestroyed)
+        return
+      }
     }
-    state.withLock { $0.failed = true }
-    emit(.reconnectFailed)
   }
 
-  private func reconnectControl() async -> Bool {
+  /// Forgets the control reconnect token, so the next connection starts a new client (tests).
+  public func forgetReconnectToken() {
+    state.withLock { $0.reconnectToken = nil }
+  }
+
+  private func reconnectControl() async -> ReconnectOutcome {
     var info = RexControlClient.ClientInfo()
     info.name = clientName
     // The newest token. An attempt that got no welcome changed nothing, so it is still the newest.
+    // A server that is busy may close the attempt (1013 try again later); the next one backs off.
     let (token, sessionID) = state.withLock { ($0.reconnectToken, $0.sessionID) }
     guard let sessionID,
           let next = try? await RexControlClient.connect(socketPath: socketPath, client: info, reconnectToken: token)
-    else { return false }
+    else { return .retry }
     let welcome = await next.welcome
     state.withLock { $0.reconnectToken = welcome?.reconnectToken }
     let resumed = welcome?.resumed == true
     if !resumed {
-      // A new client: attach again (the old client's data streams end with it).
+      // A new client (the token expired or was refused): attach again. The old client's data
+      // streams end when the server lets it go; panes open new ones on `.reconnected(false)`.
       do {
         _ = try await next.call("session.attach", .object(["session_id": .string(sessionID)]))
       } catch {
         await next.close()
-        return false
+        if case let RexError.remote(code, _, _) = error, code == "session_not_found" { return .sessionGone }
+        return .retry
       }
     }
     let installed = state.withLock { state -> Bool in
@@ -122,11 +150,11 @@ extension RexSessionLink {
     }
     guard installed else {
       await next.close()
-      return true
+      return .connected
     }
     startEvents(next)
     emit(.reconnected(resumed: resumed))
     requestViewRefresh(revision: nil)
-    return true
+    return .connected
   }
 }

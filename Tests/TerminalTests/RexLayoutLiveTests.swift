@@ -1,7 +1,7 @@
 import Foundation
-import Testing
 @testable import Terminal
 @testable import TerminalSession
+import Testing
 
 /// Opt-in (REX_INTEGRATION=1): splits, resizes, zooms, focuses and closes panes on a temporary
 /// session of its own and destroys it afterwards. User sessions are never touched.
@@ -70,7 +70,10 @@ struct RexLayoutLiveTests {
     // Split right: before = the original, after = the new block, which takes focus.
     let second = try #require(try await link.split(block: first, direction: .horizontal, side: .after))
     layout = try #require(await Self.wait(link) { $0.leaves.count == 2 })
-    guard case let .split(outer) = layout.tree else { Issue.record("not a split"); return }
+    guard case let .split(outer) = layout.tree else {
+      Issue.record("not a split")
+      return
+    }
     #expect(outer.direction == .horizontal && outer.ratio == 0.5)
     #expect(layout.leaves == [RexLeafID.leaf(forBlock: first), RexLeafID.leaf(forBlock: second)])
     #expect(layout.focusedLeaf == RexLeafID.leaf(forBlock: second))
@@ -94,7 +97,8 @@ struct RexLayoutLiveTests {
     let third = try #require(try await link.split(block: second, direction: .vertical, side: .after))
     layout = try #require(await Self.wait(link) { $0.leaves.count == 3 })
     guard case let .split(root) = layout.tree, case let .split(inner) = root.right else {
-      Issue.record("not nested"); return
+      Issue.record("not nested")
+      return
     }
     #expect(inner.direction == .vertical)
     #expect(layout.leaves.last == RexLeafID.leaf(forBlock: third))

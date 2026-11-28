@@ -8,8 +8,10 @@ extension RexRemoteSession {
     case let .blockClosed(id) where id == blockID:
       receive?(.error("Rex block closed"))
     case .sessionDestroyed:
+      setStatus(nil)
       receive?(.error("Rex session was destroyed"))
     case .connectionLost:
+      setStatus(Self.reconnectingStatus)
       connectionGeneration += 1
       if writes.inFlight != nil {
         // Its answer is gone with the connection; it may have been typed already.
@@ -18,6 +20,13 @@ extension RexRemoteSession {
       }
       sentSize = nil
     case let .reconnected(resumed):
+      if resumed {
+        if restartTask == nil { setStatus(nil) }
+      } else {
+        // A new client: the old client's streams end when the server lets it go, so open a new
+        // one now (new ticket, fresh snapshot).
+        restartStream()
+      }
       Task { [weak self] in
         guard let self else { return }
         // A resumed owner gets its blocks back unless someone else took them meanwhile.
@@ -27,8 +36,6 @@ extension RexRemoteSession {
           self.scheduleResize()
         }
       }
-    case .reconnectFailed:
-      receive?(.error("Rex control connection lost"))
     default:
       break
     }

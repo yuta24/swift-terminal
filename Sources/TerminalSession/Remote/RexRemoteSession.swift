@@ -62,6 +62,15 @@ public final class RexRemoteSession: @unchecked Sendable {
   var connectionGeneration = 0
   var connectTask: Task<Void, Never>?
   var pump: Task<Void, Never>?
+  /// Bumped each time a data stream is installed or given up, so callbacks from an older stream
+  /// are ignored. Confined to `queue`.
+  var streamGeneration = 0
+  /// Starting the stream over (new ticket, fresh snapshot). Confined to `queue`.
+  var restartTask: Task<Void, Never>?
+  /// Restarts in a row without a stream that lasted; picks the first backoff.
+  var restartCount = 0
+  /// The status last sent with `SessionEvent.status`.
+  var statusText: String?
   fileprivate let dataSocketBox = RexLocked<RexWebSocket?>(nil)
 
   var sessionID = ""
@@ -92,78 +101,33 @@ public final class RexRemoteSession: @unchecked Sendable {
     releaseLink()
   }
 
-  // swiftlint:disable:next function_body_length
   public func connect(receive: @escaping @Sendable (SessionEvent) -> Void = { _ in }) async throws -> RexAttachment {
     queue.sync { self.receive = receive }
     do {
       let attached = try await link.connect()
       let view = link.view ?? attached
-      guard let sessionID = link.sessionID, let control = link.control,
+      guard let sessionID = link.sessionID,
             let block = view.preferredTerminalBlock(id: target.blockID, exact: target.exactBlock) else {
         throw RexError.notFound("terminal block in session \(link.sessionID ?? "?")")
       }
       self.sessionID = sessionID
       blockID = block.blockID
 
-      // The ticket is a one-time credential: it is never logged or stored.
-      let ticket = try await control.call("data.connect", .object([
-        "session_id": .string(sessionID),
-        "block_id": .string(block.blockID),
-        "data_ref_id": .string("terminal"),
-        "subprotocol": .string(RexAPI.dataSubprotocol)
-      ]))
-      guard let ticketText = ticket["ticket"]?.string else { throw RexError.protocolViolation("no data ticket") }
-      let hello = try RexDataHandshake.hello(ticket: ticketText)
-
-      let data = RexWebSocket(socketPath: socketPath, resource: "/api/data", subprotocol: RexAPI.dataSubprotocol)
-      dataSocket = data
-      try await data.connect()
-      data.sendBinary(hello)
-
-      let bytes = RexByteQueue()
-      let handshake = RexOneShot<RexDataHandshake.Welcome>()
-      pump = Task { [weak self] in
-        await self?.runDataStream(first: data, bytes: bytes, handshake: handshake)
-      }
-      let welcome = try await handshake.value(timeout: 5)
-
-      let restored = try await Self.restore(from: bytes)
-      let screen = try VTScreen(adopting: restored.handle)
+      let opened = try await openStream()
       let attachment = RexAttachment(
         sessionID: sessionID,
         sessionLabel: view.label ?? "",
         blockID: block.blockID,
         blockLabel: block.label,
-        columns: screen.columns,
-        rows: screen.rowCount,
+        columns: opened.screen.columns,
+        rows: opened.screen.rowCount,
         apiRevision: link.apiRevision
       )
-      let maxBytes = link.maxMessageBytes
-      queue.sync {
-        screen.receive = { [weak self] event in self?.receive?(event) }
-        screen.write = { [weak self] data in self?.forward(data) }
-        if let size = self.requestedSize {
-          screen.resize(columns: screen.columns, rows: screen.rowCount,
-                        cellWidth: size.cellWidth, cellHeight: size.cellHeight)
-        }
-        if !self.appColors.isEmpty { screen.configureColors(self.mergedColors()) }
-        self.screen = screen
-        self.filter = RexStreamFilter(nonce: welcome.nonce)
-        self.maxMessageBytes = maxBytes
-        self.connectionGeneration += 1
-      }
+      queue.sync { self.install(opened) }
       subscription.value = link.subscribe { [weak self] event in
         guard let self else { return }
         queue.async { self.handleLink(event) }
       }
-      bytes.goLive(consumed: restored.consumedBytes, onData: { [weak self] chunk in
-        guard let self else { return }
-        queue.async { self.ingest(chunk) }
-      }, onClose: { [weak self] error in
-        guard let self else { return }
-        queue.async { self.connectionEnded(error) }
-      })
-      queue.async { self.schedulePublish() }
       return attachment
     } catch {
       close()
@@ -233,6 +197,15 @@ public final class RexRemoteSession: @unchecked Sendable {
     link.dropControl()
   }
 
+  /// Drops both connections and forgets the control reconnect token, as if the client had been
+  /// away longer than the server keeps it: the link comes back as a new client and every pane
+  /// starts its stream over with a new ticket and a fresh snapshot. For tests and diagnostics.
+  public func simulateClientExpiry() {
+    link.forgetReconnectToken()
+    dataSocket?.drop()
+    link.dropControl()
+  }
+
   /// The newest `session.view` seen by the shared link.
   public func currentView() -> RexSessionView? {
     link.view
@@ -252,6 +225,8 @@ public final class RexRemoteSession: @unchecked Sendable {
     queue.async {
       self.closed = true
       self.screen = nil
+      self.restartTask?.cancel()
+      self.restartTask = nil
     }
   }
 }
@@ -282,6 +257,81 @@ extension RexRemoteSession {
       if let token = subscription.value { link.unsubscribe(token) }
       link.release()
     }
+  }
+
+  /// A data stream opened with a new ticket, its snapshot restored, not yet live.
+  struct OpenedStream: @unchecked Sendable {
+    let screen: VTScreen
+    let nonce: UInt64
+    let bytes: RexByteQueue
+    let consumedBytes: Int
+    let pump: Task<Void, Never>
+  }
+
+  /// `data.connect` for this pane's block, HELLO, WELCOME, and the snapshot.
+  func openStream() async throws -> OpenedStream {
+    // The ticket is a one-time credential: it is never logged or stored.
+    let ticket = try await link.call("data.connect", .object([
+      "session_id": .string(sessionID),
+      "block_id": .string(blockID),
+      "data_ref_id": .string("terminal"),
+      "subprotocol": .string(RexAPI.dataSubprotocol)
+    ]))
+    guard let ticketText = ticket["ticket"]?.string else { throw RexError.protocolViolation("no data ticket") }
+    let hello = try RexDataHandshake.hello(ticket: ticketText)
+
+    let data = RexWebSocket(socketPath: socketPath, resource: "/api/data", subprotocol: RexAPI.dataSubprotocol)
+    dataSocket = data
+    let bytes = RexByteQueue()
+    let handshake = RexOneShot<RexDataHandshake.Welcome>()
+    var pump: Task<Void, Never>?
+    do {
+      try await data.connect()
+      data.sendBinary(hello)
+      pump = Task { [weak self] in
+        await self?.runDataStream(first: data, bytes: bytes, handshake: handshake)
+      }
+      let welcome = try await handshake.value(timeout: 5)
+      let restored = try await Self.restore(from: bytes)
+      let screen = try VTScreen(adopting: restored.handle)
+      guard let pump else { throw RexError.connectionClosed("data stream") }
+      return OpenedStream(screen: screen, nonce: welcome.nonce, bytes: bytes,
+                          consumedBytes: restored.consumedBytes, pump: pump)
+    } catch {
+      pump?.cancel()
+      data.close()
+      throw error
+    }
+  }
+
+  /// Makes `opened` the pane's screen and stream. On `queue`.
+  func install(_ opened: OpenedStream) {
+    let screen = opened.screen
+    screen.receive = { [weak self] event in self?.receive?(event) }
+    screen.write = { [weak self] data in self?.forward(data) }
+    if let size = requestedSize {
+      screen.resize(columns: screen.columns, rows: screen.rowCount,
+                    cellWidth: size.cellWidth, cellHeight: size.cellHeight)
+    }
+    if !appColors.isEmpty { screen.configureColors(mergedColors()) }
+    self.screen = screen
+    filter = RexStreamFilter(nonce: opened.nonce)
+    maxMessageBytes = link.maxMessageBytes
+    connectionGeneration += 1
+    streamGeneration += 1
+    pump = opened.pump
+    let generation = streamGeneration
+    opened.bytes.goLive(consumed: opened.consumedBytes, onData: { [weak self] chunk in
+      guard let self else { return }
+      queue.async {
+        guard generation == self.streamGeneration else { return }
+        self.ingest(chunk)
+      }
+    }, onClose: { [weak self] error in
+      guard let self else { return }
+      queue.async { self.connectionEnded(error, generation: generation) }
+    })
+    schedulePublish()
   }
 
   private static func restore(from bytes: RexByteQueue) async throws -> RestoredTerminal {
@@ -349,9 +399,14 @@ extension RexRemoteSession {
     }
   }
 
-  private func connectionEnded(_ error: Error?) {
-    guard !closed else { return }
-    receive?(.error(error.map { "\($0)" } ?? "Rex data connection closed"))
+  /// The stream ended and could not be resumed: start over with a new ticket when that can help.
+  private func connectionEnded(_ error: Error?, generation: Int) {
+    guard !closed, generation == streamGeneration else { return }
+    guard RexDataStreamState.canRestart(after: error), link.isUsable, link.view?.block(blockID) != nil else {
+      receive?(.error(error.map { "\($0)" } ?? "Rex data connection closed"))
+      return
+    }
+    restartStream()
   }
 }
 

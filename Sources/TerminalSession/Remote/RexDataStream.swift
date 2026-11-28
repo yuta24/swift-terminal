@@ -66,4 +66,24 @@ struct RexDataStreamState {
       return true
     }
   }
+
+  /// Whether a stream that ended with `error`, and could not be resumed, should start over with a
+  /// new `data.connect` ticket and a fresh snapshot. The caller still checks that the block is in
+  /// the session.
+  static func canRestart(after error: Error?) -> Bool {
+    guard let error else { return false } // 1000: the stream ended
+    switch error {
+    case let RexError.closed(code, reason):
+      // 4000 block closed; 1008 the block has no terminal stream.
+      if code == 4000 { return false }
+      if code == 1008, reason == "data provider unavailable" { return false }
+      // 1013 data reconnect required, 1001 data provider canceled (the old client left), 1011, ...
+      return true
+    case let RexError.dataRejected(reason):
+      // 0x07: a ticket for another subprotocol, which a new ticket would not fix.
+      return reason != 0x07
+    default:
+      return true
+    }
+  }
 }

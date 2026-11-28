@@ -51,6 +51,8 @@ public class TerminalView: NSView {
   var tornDown = false
   var wantsFocus = true
   var tabVisible = true
+  /// A remote session's connection state, drawn as a small badge (nil: none).
+  var statusText: String?
   var glyphCache: [GlyphKey: CTLine] = [:]
   var fontCache: [UInt16: NSFont] = [:]
   lazy var searchController = SearchController(terminalView: self)
@@ -182,6 +184,9 @@ public class TerminalView: NSView {
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(text, forType: .string)
     case let .error(message): NSLog("Terminal: %@", message)
+    case let .status(text):
+      statusText = text
+      needsDisplay = true
     }
   }
 

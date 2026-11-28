@@ -141,6 +141,7 @@ struct RexProbe {
     if found == 0 { throw RexError.protocolViolation("terminal test: search") }
     session.search(nil)
     try await reconnectTest(session, expect: expect, line: line)
+    try await clientExpiryTest(session, expect: expect, line: line)
     print("stream messages: \(session.diagnostics())")
     print("TERMINAL TEST PASSED")
   }
@@ -167,6 +168,27 @@ struct RexProbe {
       throw RexError.protocolViolation("terminal test: reconnect")
     }
     print("ok: reconnect")
+  }
+
+  /// Drops both connections and forgets the control token: the link comes back as a new client
+  /// and the pane starts its stream over with a new ticket and a fresh snapshot.
+  static func clientExpiryTest(
+    _ session: RexRemoteSession,
+    expect: (String, TimeInterval, @escaping @Sendable (TerminalFrame) -> Bool) async throws -> Void,
+    line: (String) -> @Sendable (TerminalFrame) -> Bool
+  ) async throws {
+    let restartsBefore = session.diagnostics()["data_restart", default: 0]
+    session.simulateClientExpiry()
+    try await Task.sleep(for: .seconds(3))
+    session.send(Data("echo expired-$((8*8))\r".utf8))
+    try await expect("new client: output after a fresh snapshot", 30, line("expired-64"))
+    let counts = session.diagnostics()
+    print("restarts: data \(counts["data_restart", default: 0] - restartsBefore), "
+      + "new client \(counts["control_new_client", default: 0])")
+    guard counts["data_restart", default: 0] > restartsBefore, counts["control_new_client", default: 0] >= 1 else {
+      throw RexError.protocolViolation("terminal test: client expiry")
+    }
+    print("ok: client expiry")
   }
 
   static func printScreen(_ session: RexRemoteSession) {

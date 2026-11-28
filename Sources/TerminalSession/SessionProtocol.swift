@@ -48,6 +48,9 @@ public enum SessionEvent: Sendable {
   case searchResults(Int, Int?)
   case clipboard(String)
   case error(String)
+  /// A short connection state to show over the pane (such as "reconnecting"), or nil to hide it.
+  /// Only remote sessions send it.
+  case status(String?)
 }
 
 /// Value-only requests and events form the boundary for a future daemon transport.
