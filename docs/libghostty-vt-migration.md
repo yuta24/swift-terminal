@@ -67,9 +67,38 @@ See the final task report for the exact final commands and commit list.
   not reproduced. The font, color/theme/palette and command settings exposed by
   this app work. Named themes and plain color files are supported; automatic
   light/dark theme pairs and every Ghostty appearance option are not.
-- User copy/paste and bracketed paste work. OSC 52/5522 application clipboard
-  read/write requests are left denied by libghostty-vt. Implement an asynchronous
-  permission-aware clipboard boundary before enabling them.
+- User copy/paste and bracketed paste work. OSC 52 application clipboard
+  requests use the `clipboard-read` (default `ask`) and `clipboard-write`
+  (default `allow`) settings. libghostty-vt answers them synchronously, so for a
+  read the session's queue waits for `SessionClipboard.handler` (a value-only
+  request and a `ClipboardResponder`) for at most 60 seconds; closing the session
+  denies the request at once. OSC 52 writes report no result, so an `ask` write
+  answers SUCCESS at once and asks without waiting; the text is copied once
+  allowed. A pane has one open write question at most: a newer write denies and
+  dismisses the older one. (OSC 5522 reports the result, so its SUCCESS may not
+  match the person's answer.) The policy is checked again at the answer, and a
+  reload that makes it stricter denies open questions and takes their sheets
+  down. Questions (`ask` reads and writes) go only to the focused pane: visible,
+  its window key (or showing that window's own sheet), the view its first
+  responder, and not unfocused by the app (`setFocus(false)`). Any other pane,
+  even a visible split with the same title and directory, is denied without a
+  question. A question ends when its view leaves its window, is released, is
+  occluded or hidden (itself or a view above it: a tab switch, a zoomed split),
+  resigns first responder, is unfocused, or its window stops being key (checked
+  on the next main turn, so the key moving to the question's own sheet does not
+  count). `allow` reads are answered whatever the focus. Prompts name the pane
+  by its own title and working directory.
+  Theme files set colors only, so a theme cannot change `clipboard-*` (or the
+  command and fonts), as in Ghostty. Nothing on main waits for a session queue that can be waiting
+  on a clipboard answer: `PTYSession.start`'s `queue.sync` runs before the screen
+  exists, and `RexRemoteSession.readSynchronously` is used only by RexProbe and
+  tests, and Rex panes never wait: they take no reads and writes do not wait. Only the standard clipboard is
+  supported (selection/primary answer unsupported); an empty OSC 52 payload clears
+  the clipboard under the write policy. The Rex mirror does not install the read
+  callback, so mirrored reads go unanswered and Kitty paste events stay off.
+  OSC 5522 requests get the same policy; its `remember` grants are not offered,
+  while `granted` reads (after a paste) skip the prompt. Not yet verified in
+  the running app: tmux/Neovim copies and the permission sheet.
 - No Kitty/sixel images; no OSC 8 metadata rendering/hit-testing. Plain visible
   HTTP(S) URLs support hover and Command-click, without wrapped-link detection.
 - Curly/dotted/dashed underlines currently render as a straight underline;

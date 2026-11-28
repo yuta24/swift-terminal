@@ -8,6 +8,8 @@ public final class PTYSession: TerminalSessionProtocol, @unchecked Sendable {
   private let queue = DispatchQueue(label: "swift-terminal.session", qos: .userInteractive)
   private let configuration: SessionConfiguration
   private var screen: VTScreen?
+  /// Thread-safe: `close()` denies a clipboard request the queue is waiting on.
+  private let clipboard = ClipboardGate()
   private var receive: (@Sendable (SessionEvent) -> Void)?
   private var ptyFD: Int32 = -1
   private var child: pid_t = -1
@@ -27,6 +29,7 @@ public final class PTYSession: TerminalSessionProtocol, @unchecked Sendable {
   }
 
   deinit {
+    clipboard.close()
     reader?.cancel()
     writer?.cancel()
     timer?.cancel()
@@ -49,12 +52,15 @@ public final class PTYSession: TerminalSessionProtocol, @unchecked Sendable {
   }
 
   // Keep PTY creation and event-source registration in one serial transaction.
+  // `queue.sync` is safe with clipboard requests: until it returns there is no screen, so the
+  // queue cannot be waiting on the UI that called `start`.
   // swiftlint:disable:next function_body_length
-  public func start(receive: @escaping @Sendable (SessionEvent) -> Void) throws {
+  public func start(receive: @escaping @Sendable (SessionEvent) -> Void, clipboard: SessionClipboard) throws {
     try queue.sync {
       guard !started, !closed else { throw POSIXError(.EINVAL) }
       self.receive = receive
       let screen = try VTScreen(scrollbackMaxBytes: configuration.scrollbackMaxBytes)
+      share(clipboard, with: screen)
       self.screen = screen
       screen.receive = { [weak self] event in self?.receive?(event) }
       screen.write = { [weak self] bytes in self?.enqueueWrite(bytes) }
@@ -228,6 +234,10 @@ extension PTYSession {
     mutate { $0.configureColors(values) }
   }
 
+  public func configureClipboard(_ settings: ClipboardSettings) {
+    clipboard.configure(settings)
+  }
+
   public func paste(_ text: String) {
     mutate { $0.paste(text) }
   }
@@ -283,6 +293,8 @@ extension PTYSession {
   }
 
   public func close() {
+    // Not on the queue: it may be waiting on a clipboard answer.
+    clipboard.close()
     queue.async { [self] in
       guard !closed else { return }
       closed = true
@@ -317,5 +329,20 @@ extension PTYSession {
       descriptorUsers.notify(queue: queue) { Darwin.close(descriptor) }
     }
     pending.removeAll()
+  }
+}
+
+extension PTYSession {
+  /// The screen asks through this session's gate, which `close()` reaches off the queue. A
+  /// write allowed later comes back onto the queue to be sent.
+  private func share(_ clipboard: SessionClipboard, with screen: VTScreen) {
+    self.clipboard.configure(clipboard)
+    screen.clipboard = self.clipboard
+    screen.deliverConfirmedClipboard = { [weak self] text in
+      self?.queue.async { [weak self] in
+        guard let self, !closed else { return }
+        receive?(.clipboard(text))
+      }
+    }
   }
 }

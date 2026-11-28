@@ -12,6 +12,14 @@ final class VTScreen {
   var searchHandle: GhosttySearch?
   var receive: (SessionEvent) -> Void = { _ in }
   var write: (Data) -> Void = { _ in }
+  /// Programs' clipboard requests (`VTScreen+Clipboard.swift`). The owning session shares it,
+  /// so that closing the session denies a request this screen is waiting on.
+  var clipboard = ClipboardGate()
+  var answersClipboardReads = true
+  /// Sends `SessionEvent.clipboard` for a write the person allowed later (`clipboard-write =
+  /// ask`). It is called on the thread that answered, so the owner hops onto its own queue;
+  /// without one, allowed writes are dropped.
+  var deliverConfirmedClipboard: (@Sendable (String) -> Void)?
   var commandStart: UInt64?
   var selectionGesture: GhosttySelectionGesture?
   var selectionAutoscroll = GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE
@@ -268,6 +276,7 @@ extension VTScreen {
       GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION,
       unsafeBitCast(notification, to: UnsafeRawPointer.self)
     )
+    installClipboardCallbacks()
   }
 }
 

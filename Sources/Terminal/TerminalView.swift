@@ -31,6 +31,16 @@ public class TerminalView: NSView {
   }
 
   private var workingDirectory: String?
+  /// The title the pane's program set (OSC 0/2), for naming the pane in clipboard prompts.
+  var paneTitle: String?
+  /// Clipboard questions this view has up (`TerminalView+Clipboard.swift`).
+  let clipboardPrompts = ClipboardPrompts()
+  /// Shows a clipboard question; tests replace it to answer without a sheet.
+  var presentClipboardPrompt: @MainActor (NSAlert, NSWindow, @escaping (NSApplication.ModalResponse) -> Void) -> Void =
+    TerminalView.showClipboardSheet
+  /// Whether `window` holds the keyboard focus for its panes; tests replace it (a test
+  /// process cannot make a window key).
+  var windowHasKeyFocus: @MainActor (NSWindow) -> Bool = TerminalView.windowIsKeyOrShowingSheet
 
   var session: (any TerminalSessionProtocol)?
   var terminalFrame: TerminalFrame?
@@ -72,6 +82,7 @@ public class TerminalView: NSView {
     configObserver = NotificationCenter.default.addObserver(
       forName: GhosttyApp.configChanged, object: nil, queue: .main
     ) { [weak self] _ in MainActor.assumeIsolated { self?.applyConfiguration() } }
+    observeClipboardFocus()
   }
 
   @available(*, unavailable)
@@ -91,8 +102,15 @@ public class TerminalView: NSView {
     session = nil
   }
 
+  deinit {
+    // Released without `teardown()`: its session may still wait on a question it had up.
+    clipboardPrompts.denyAll()
+  }
+
   override public func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    // A question's sheet belongs to the window the view left (or the view has none now).
+    clipboardPrompts.denyAll()
     guard window != nil, !tornDown else { return }
     if session == nil { createSession() }
     resizeSession()
@@ -120,18 +138,24 @@ public class TerminalView: NSView {
   override public func resignFirstResponder() -> Bool {
     session?.focus(false)
     needsDisplay = true
-    return super.resignFirstResponder()
+    let resigned = super.resignFirstResponder()
+    // Clipboard questions are only for the focused pane.
+    if resigned { clipboardPrompts.denyAll() }
+    return resigned
   }
 
   public func setOccluded(_ occluded: Bool) {
     tabVisible = !occluded
     needsDisplay = !occluded
+    // Its questions would stay up for a pane the person no longer sees.
+    if occluded { clipboardPrompts.denyAll() }
   }
 
   public func setFocus(_ focused: Bool) {
     wantsFocus = focused
     session?.focus(focused)
     needsDisplay = true
+    if !focused { clipboardPrompts.denyAll() }
   }
 
   private func createSession() {
@@ -140,9 +164,15 @@ public class TerminalView: NSView {
     let session = makeSession()
     self.session = session
     do {
-      try session.start { [weak self] event in
+      try session.start(receive: { [weak self] event in
         DispatchQueue.main.async { [weak self] in self?.handle(event) }
-      }
+      }, clipboard: SessionClipboard(settings: settings.clipboard) { [weak self] request, responder in
+        // A read holds the session's queue until answered; never wait for the session from main.
+        DispatchQueue.main.async { [weak self] in
+          guard let self else { return responder.reply(.denied) }
+          answerClipboard(request, responder)
+        }
+      })
     } catch {
       self.session = nil
       childExited = true
@@ -159,41 +189,11 @@ public class TerminalView: NSView {
     }
   }
 
-  private func handle(_ event: SessionEvent) {
-    guard !tornDown else { return }
-    switch event {
-    case let .frame(frame):
-      terminalFrame = frame
-      mouseReporting = frame.mouseReporting
-      onScrollbarUpdate?(frame.scrollTotal, frame.scrollOffset, frame.scrollLength)
-      needsDisplay = true
-    case let .title(title): onTitleChange?(title)
-    case let .workingDirectory(path):
-      workingDirectory = path.isEmpty ? nil : path
-      onPwdChange?(path)
-    case .bell: onBell?()
-    case let .commandFinished(code, elapsed): onCommandFinished?(code, elapsed)
-    case let .notification(title, body): onDesktopNotification?(title, body)
-    case let .exited(code, elapsed):
-      childExited = true
-      onChildExited?(code, elapsed)
-    case let .searchResults(total, selected):
-      updateSearchTotal(total)
-      updateSearchSelected(selected)
-    case let .clipboard(text):
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(text, forType: .string)
-    case let .error(message): NSLog("Terminal: %@", message)
-    case let .status(text):
-      statusText = text
-      needsDisplay = true
-    }
-  }
-
   func applyConfiguration() {
     fontSize = GhosttyApp.shared.fontSize
     updateFont()
     session?.configureColors(GhosttyApp.shared.colors)
+    session?.configureClipboard(GhosttyApp.shared.clipboard)
     onConfigChange?()
   }
 
@@ -219,6 +219,39 @@ public class TerminalView: NSView {
 }
 
 extension TerminalView {
+  private func handle(_ event: SessionEvent) {
+    guard !tornDown else { return }
+    switch event {
+    case let .frame(frame):
+      terminalFrame = frame
+      mouseReporting = frame.mouseReporting
+      onScrollbarUpdate?(frame.scrollTotal, frame.scrollOffset, frame.scrollLength)
+      needsDisplay = true
+    case let .title(title):
+      paneTitle = title
+      onTitleChange?(title)
+    case let .workingDirectory(path):
+      workingDirectory = path.isEmpty ? nil : path
+      onPwdChange?(path)
+    case .bell: onBell?()
+    case let .commandFinished(code, elapsed): onCommandFinished?(code, elapsed)
+    case let .notification(title, body): onDesktopNotification?(title, body)
+    case let .exited(code, elapsed):
+      childExited = true
+      onChildExited?(code, elapsed)
+    case let .searchResults(total, selected):
+      updateSearchTotal(total)
+      updateSearchSelected(selected)
+    case let .clipboard(text):
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(text, forType: .string)
+    case let .error(message): NSLog("Terminal: %@", message)
+    case let .status(text):
+      statusText = text
+      needsDisplay = true
+    }
+  }
+
   private func makeSession() -> any TerminalSessionProtocol {
     if let remotePane {
       // All panes of a Rex session share one control connection; this pane adds its data stream.
