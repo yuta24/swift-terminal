@@ -83,6 +83,7 @@ public class TerminalView: NSView {
       forName: GhosttyApp.configChanged, object: nil, queue: .main
     ) { [weak self] _ in MainActor.assumeIsolated { self?.applyConfiguration() } }
     observeClipboardFocus()
+    observeKeyWindowChanges()
   }
 
   @available(*, unavailable)
@@ -184,7 +185,7 @@ public class TerminalView: NSView {
       MainActor.assumeIsolated {
         guard let self else { return }
         self.cursorPhase.toggle()
-        if self.terminalFrame?.cursorBlinking == true { self.needsDisplay = true }
+        if self.terminalFrame?.cursorBlinking == true { self.setNeedsDisplay(self.cursorRect) }
       }
     }
   }
@@ -223,10 +224,13 @@ extension TerminalView {
     guard !tornDown else { return }
     switch event {
     case let .frame(frame):
-      terminalFrame = frame
+      if let rects = applyFrame(frame) {
+        rects.forEach { setNeedsDisplay($0) }
+      } else {
+        needsDisplay = true
+      }
       mouseReporting = frame.mouseReporting
       onScrollbarUpdate?(frame.scrollTotal, frame.scrollOffset, frame.scrollLength)
-      needsDisplay = true
     case let .title(title):
       paneTitle = title
       onTitleChange?(title)

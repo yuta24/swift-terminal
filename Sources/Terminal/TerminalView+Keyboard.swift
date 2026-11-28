@@ -25,7 +25,7 @@ extension TerminalView {
               composing: hasMarkedText() || hadMarkedText)
     }
     cursorPhase = true
-    needsDisplay = true
+    setNeedsDisplay(cursorRect)
   }
 
   override public func keyUp(with event: NSEvent) {
