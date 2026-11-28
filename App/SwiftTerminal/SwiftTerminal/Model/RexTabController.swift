@@ -118,8 +118,9 @@ final class RexTabController {
 
   func split(leaf: UUID, direction: SplitNode.Direction, placeNewAfter: Bool) {
     guard let block = block(for: leaf) else { return }
+    // 新しいペインは元のペインの作業ディレクトリで開く（Rex が知らなければ既定の場所）。
     run("split") {
-      try await $0.split(
+      try await $0.splitInheritingDirectory(
         block: block, direction: direction == .vertical ? .vertical : .horizontal,
         side: placeNewAfter ? .after : .before
       )

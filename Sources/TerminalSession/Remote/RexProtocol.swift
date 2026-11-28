@@ -4,6 +4,7 @@ public enum RexAPI {
   public static let controlSubprotocol = "rex.control.v1"
   public static let dataSubprotocol = "rex.data.terminal.v1"
   public static let terminalCreator = "com.superlogical.terminal"
+  public static let shellFlavor = "com.superlogical.terminal.shell"
   /// Control API revision this client was written against (docs/rex/llms-rev24.txt).
   /// Older servers negotiate down to `minimumRevision`; newer ones translate to this one.
   public static let revision = 24

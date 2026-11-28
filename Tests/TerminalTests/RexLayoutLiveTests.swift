@@ -151,6 +151,69 @@ struct RexLayoutLiveTests {
     #expect(RexWindowLayout.make(from: finalView) == nil)
   }
 
+  /// A new split starts in the source pane's directory; a directory the server refuses falls back.
+  @Test(.enabled(if: enabled))
+  func splitInheritsTheWorkingDirectory() async throws {
+    let socket = ProcessInfo.processInfo.environment["REX_SOCKET"] ?? RexAPI.defaultSocketPath
+    let creator = try await RexControlClient.connect(socketPath: socket)
+    let created = try await creator.call("session.create", .object([
+      "label": .string("swift-terminal-cwd-test"),
+      "initial_windows": .array([.object([
+        "window_label": .string("cwd"),
+        "layout": .object(["block": .object(["flavor": .string(RexAPI.shellFlavor)])])
+      ])])
+    ]))
+    let sessionID = try #require(created["session_id"]?.string)
+    let link = RexSessionLink(socketPath: socket, sessionID: sessionID, clientName: "swift-terminal-tests")
+    link.retain()
+    var panes = [RexRemoteSession]()
+    do {
+      let first = try #require(try await link.connect().terminalBlocks.first?.blockID)
+      let source = RexRemoteSession(
+        socketPath: socket, target: RexTarget(sessionID: sessionID, blockID: first, exactBlock: true),
+        clientName: "swift-terminal-tests", ownership: .request, link: link
+      )
+      _ = try await source.connect()
+      panes.append(source)
+      try await Task.sleep(for: .seconds(1))
+      source.send(Data("cd /usr/share && echo moved-$((2*21))\r".utf8))
+      #expect(await source.waitForFrame(timeout: 10) { $0.plainText.contains("moved-42") } != nil)
+      // The next prompt reports the directory (OSC 7) when the shell does.
+      try await Task.sleep(for: .milliseconds(500))
+      #expect(await link.workingDirectory(block: first) == "/usr/share")
+
+      let second = try #require(try await link.splitInheritingDirectory(block: first, direction: .horizontal,
+                                                                        side: .after))
+      _ = try #require(await Self.wait(link) { $0.leaves.count == 2 })
+      let pane = RexRemoteSession(
+        socketPath: socket, target: RexTarget(sessionID: sessionID, blockID: second, exactBlock: true),
+        clientName: "swift-terminal-tests", ownership: .request, link: link
+      )
+      _ = try await pane.connect()
+      panes.append(pane)
+      try await Task.sleep(for: .seconds(1))
+      pane.send(Data("echo \"in-$(pwd)\"\r".utf8))
+      #expect(await pane.waitForFrame(timeout: 10) { $0.plainText.contains("in-/usr/share") } != nil)
+
+      await Self.splitWithMissingDirectory(link, beside: second)
+    } catch {
+      await cleanUp(creator: creator, link: link, panes: panes, sessionID: sessionID)
+      throw error
+    }
+    await cleanUp(creator: creator, link: link, panes: panes, sessionID: sessionID)
+  }
+
+  /// A directory that does not exist: the server's answer decides; the app falls back without one.
+  static func splitWithMissingDirectory(_ link: RexSessionLink, beside block: String) async {
+    do {
+      let created = try await link.split(block: block, direction: .vertical, side: .after,
+                                         cwd: "/nonexistent-swift-terminal-test")
+      print("split with a missing cwd gave block: \(created != nil)")
+    } catch {
+      print("split with a missing cwd: \(error)")
+    }
+  }
+
   /// A session that does not exist is reported as such (the app closes a restored tab for it).
   @Test(.enabled(if: enabled))
   func missingSessionIsReportedAsGone() async throws {

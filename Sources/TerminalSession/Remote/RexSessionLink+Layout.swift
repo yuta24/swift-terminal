@@ -23,18 +23,68 @@ extension RexSessionLink {
   }
 
   /// `session.new_split`: a new shell beside `block`, focused. Returns the new block's ID.
+  /// `cwd` is the shell flavor's `cwd` option; nil starts where a new shell would.
   @discardableResult
   public func split(block: String, direction: SplitDirection, side: Side,
-                    flavor: String = "com.superlogical.terminal.shell") async throws -> String? {
+                    flavor: String = RexAPI.shellFlavor, cwd: String? = nil) async throws -> String? {
+    var node: [String: JSONValue] = ["flavor": .string(flavor)]
+    if let cwd { node["options"] = .object(["cwd": .string(cwd)]) }
     let result = try await request("session.new_split", [
       "anchor_id": .string(block),
       "direction": .string(direction.rawValue),
       "side": .string(side.rawValue),
       "ratio": .double(0.5),
-      "layout": .object(["block": .object(["flavor": .string(flavor)])]),
+      "layout": .object(["block": .object(node)]),
       "focus": .bool(true)
     ])
     return result["block_ids"]?.array?.first?.string
+  }
+
+  /// A new shell beside `block` in `block`'s working directory when Rex knows it. If the server
+  /// refuses the directory (it may be gone), splits again without one.
+  @discardableResult
+  public func splitInheritingDirectory(block: String, direction: SplitDirection, side: Side) async throws -> String? {
+    guard let cwd = await workingDirectory(block: block) else {
+      return try await split(block: block, direction: direction, side: side)
+    }
+    do {
+      return try await split(block: block, direction: direction, side: side, cwd: cwd)
+    } catch let RexError.remote(code, _, _) where code == "bad_request" || code == "internal" {
+      count("split_cwd_refused")
+      return try await split(block: block, direction: direction, side: side)
+    }
+  }
+
+  /// Where a new shell beside `block` should start: the directory its program last reported
+  /// (`com.superlogical.terminal.pwd`, OSC 7), else its foreground process's, else its shell's
+  /// (`com.superlogical.terminal.process`). Nil when Rex knows none, or when the block is not a
+  /// plain shell (it may run on another host, whose paths mean nothing to a new local shell).
+  public func workingDirectory(block: String) async -> String? {
+    guard let source = view?.block(block), source.isTerminal,
+          source.flavor == nil || source.flavor == RexAPI.shellFlavor else { return nil }
+    let fields: [String: JSONValue] = ["block_id": .string(block), "args": .object([:])]
+    if let reported = try? await request("com.superlogical.terminal.pwd", fields),
+       let path = Self.directory(fromPwd: reported) {
+      return path
+    }
+    if let process = try? await request("com.superlogical.terminal.process", fields) {
+      return Self.directory(fromProcess: process)
+    }
+    return nil
+  }
+
+  /// `pwd` is a file:// (or kitty-shell-cwd://) URL from OSC 7, or a plain path. Remote hosts
+  /// are refused, as for local panes.
+  static func directory(fromPwd result: JSONValue) -> String? {
+    guard let pwd = result["pwd"]?.string, !pwd.isEmpty else { return nil }
+    return VTScreen.workingDirectoryPath(pwd)
+  }
+
+  static func directory(fromProcess result: JSONValue) -> String? {
+    for key in ["foreground", "child"] {
+      if let cwd = result[key]?["cwd"]?.string, cwd.hasPrefix("/") { return cwd }
+    }
+    return nil
   }
 
   /// `session.zoom_block`; `zoom` nil toggles. Returns whether the block is zoomed afterwards.
