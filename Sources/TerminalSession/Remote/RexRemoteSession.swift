@@ -72,6 +72,9 @@ public actor RexRemoteSession {
   var claimRunning = false
   /// Asked to claim while one was out: the running claim sends once more unless answered.
   var claimAgain = false
+  /// The task that runs the claim last reserved (`runClaims`). Closing waits for it before
+  /// `disown_block`, so that the disown goes after an `own_block` already sent.
+  var claimTask: Task<Void, Never>?
   /// `connect` (or `start`) ran: a pane connects once.
   var connectStarted = false
   var connectTask: Task<Void, Never>?
@@ -288,7 +291,12 @@ public actor RexRemoteSession {
     // Leave the session and block running; only give up the claim and this pane's count on the link.
     let release = releasePayload()
     let link = link
+    let claim = claimTask
     Task { [weak self] in
+      // After the claim's task: an `own_block` it sent goes to the control actor first, and the
+      // disown after its answer (closed now, the task sends nothing new). The two tasks' priorities
+      // would otherwise pick the order.
+      await claim?.value
       if let release { _ = try? await link.call("session.disown_block", release) }
       self?.releaseLink()
     }

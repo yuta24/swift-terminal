@@ -34,12 +34,7 @@ extension RexRemoteSession {
       // on the actor: a task that starts late sends nothing once an answer was taken, and a
       // claim already running only sends once more.
       if !resumed || claimPending, reserveClaim() {
-        let run: @Sendable () async -> Void = { [weak self] in await self?.runClaims() }
-        if let start = claimTaskForTesting {
-          start(run)
-        } else {
-          Task { await run() }
-        }
+        startClaims(testable: true)
       }
     default:
       break

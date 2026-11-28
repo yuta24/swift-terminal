@@ -274,6 +274,63 @@ struct RexClaimReservationTests {
   }
 }
 
+/// Closing while a claim is out (PR #2 review): `disown_block` waits for the claim's task, so it
+/// reaches the control connection after the `own_block` already sent, never before.
+@Suite("Rex close after a claim")
+struct RexCloseAfterClaimTests {
+  private let own = "session.own_block"
+  private let disown = "session.disown_block"
+
+  /// No disown while the `own_block` sent before the close is unanswered.
+  private func expectNoDisownYet(_ server: RexMockServer) async {
+    #expect(await !eventually(timeout: .milliseconds(300)) { !server.requests(disown).isEmpty })
+  }
+
+  /// `start`'s claim is out when the pane closes: the disown goes after its answer.
+  @Test func theDisownWaitsForTheClaimSent() async throws {
+    let server = try RexMockServer()
+    defer { server.stop() }
+    server.setPolicy { [own] in $0.method == own ? .hold : .answer }
+    let (session, link) = sharedLinkPane(server, ownership: .take)
+    defer { link.close() }
+    try session.start { _ in }
+    #expect(await eventually { !server.requests(own).isEmpty })
+    session.close()
+    try await bounded { await session.drain() }
+    await expectNoDisownYet(server)
+    try #require(server.requests(own).first).answer(.ok(RexMockServer.defaultAnswer(own, connection: 1)))
+    #expect(await eventually { !server.requests(disown).isEmpty })
+    let order = server.log.filter { $0.contains("own_block") }
+    #expect(order == ["request \(own)", "reply \(own)", "request \(disown)", "reply \(disown)"])
+  }
+
+  /// A reconnect's claim reserved through `claimTaskForTesting` has not started when the pane
+  /// closes: the disown waits for it, and it sends nothing once closed.
+  @Test func theDisownWaitsForAReservedClaimTask() async throws {
+    let server = try RexMockServer()
+    defer { server.stop() }
+    server.setPolicy { [own] in $0.method == own && $0.connection == 1 ? .hold : .answer }
+    let (session, link) = sharedLinkPane(server, ownership: .take)
+    defer { link.close() }
+    let late = Mutex<(@Sendable () async -> Void)?>(nil)
+    try await bounded {
+      await session.setClaimTaskForTesting { run in late.withLock { $0 = run } }
+    }
+    try session.start { _ in }
+    #expect(await eventually { !server.requests(own).isEmpty })
+    // Control 1's claim is lost with it; the reconnect reserves the claim again.
+    link.dropControl()
+    #expect(await eventually { late.withLock { $0 } != nil })
+    session.close()
+    try await bounded { await session.drain() }
+    await expectNoDisownYet(server)
+    let run = try #require(late.withLock { $0 })
+    try await bounded { await run() }
+    #expect(await eventually { !server.requests(disown).isEmpty })
+    #expect(server.requests(own).map(\.connection) == [1])
+  }
+}
+
 extension RexRemoteSession {
   /// Runs after everything already queued on the actor.
   fileprivate func drain() {}

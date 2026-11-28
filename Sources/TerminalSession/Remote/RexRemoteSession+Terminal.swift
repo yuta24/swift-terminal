@@ -130,7 +130,7 @@ extension RexRemoteSession {
       enqueue { $0.showFailure(error) }
       return
     }
-    await claimOwnership()
+    if reserveClaim() { startClaims(testable: false) }
   }
 
   func mergedColors() -> [String: String] {
@@ -256,12 +256,6 @@ extension RexRemoteSession {
     }
   }
 
-  /// Claims the block (after `start`'s connect).
-  func claimOwnership() async {
-    guard reserveClaim() else { return }
-    await runClaims()
-  }
-
   /// Marks the claim pending and reserves it, synchronously on the actor: one `own_block` at a
   /// time per pane. True when the caller must now run it (`runClaims`). While one runs, it only
   /// marks it, and the running claim sends once more on the control connection current then,
@@ -275,6 +269,25 @@ extension RexRemoteSession {
     }
     claimRunning = true
     return true
+  }
+
+  /// Runs the claim `reserveClaim` reserved in a new task, kept as `claimTask`. `testable`: a
+  /// reconnect's claim, which `claimTaskForTesting` starts instead when set (`claimTask` then ends
+  /// when its `run` does).
+  func startClaims(testable: Bool) {
+    let run: @Sendable () async -> Void = { [weak self] in await self?.runClaims() }
+    guard testable, let start = claimTaskForTesting else {
+      claimTask = Task { await run() }
+      return
+    }
+    let (ended, end) = AsyncStream<Void>.makeStream()
+    start {
+      await run()
+      end.finish()
+    }
+    claimTask = Task {
+      for await _ in ended {}
+    }
   }
 
   /// Runs the claim `reserveClaim` reserved. Sends nothing once an answer was taken (or the pane
