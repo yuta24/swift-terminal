@@ -28,6 +28,8 @@ public enum RexError: Error, Sendable, CustomStringConvertible {
   case dataRejected(reason: UInt8)
   case snapshot(String)
   case notFound(String)
+  /// The block exists but is not a terminal: it has no terminal stream to show.
+  case notTerminal(blockID: String, flavor: String?)
 
   public var description: String {
     switch self {
@@ -40,6 +42,7 @@ public enum RexError: Error, Sendable, CustomStringConvertible {
     case let .dataRejected(reason): "data handshake rejected (reason 0x\(String(reason, radix: 16)))"
     case let .snapshot(what): "snapshot: \(what)"
     case let .notFound(what): "not found: \(what)"
+    case let .notTerminal(blockID, flavor): "not a terminal block: \(blockID) (\(flavor ?? "unknown flavor"))"
     }
   }
 }

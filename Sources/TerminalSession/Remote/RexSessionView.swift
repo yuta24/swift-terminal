@@ -77,6 +77,12 @@ public struct RexSessionView: Sendable, Equatable {
     windows.lazy.flatMap(\.blocks).first { $0.blockID == id }
   }
 
+  /// The block with this ID if it is in the view and is not a terminal (nothing to stream).
+  public func nonTerminalBlock(id: String?) -> Block? {
+    guard let id, let block = block(id), !block.isTerminal else { return nil }
+    return block
+  }
+
   /// The requested terminal block, else the active window's focused terminal, else the first one.
   public func preferredTerminalBlock(id: String?, exact: Bool = false) -> Block? {
     let terminals = terminalBlocks

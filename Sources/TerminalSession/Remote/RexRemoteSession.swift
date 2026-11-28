@@ -71,6 +71,8 @@ public final class RexRemoteSession: @unchecked Sendable {
   var restartCount = 0
   /// The status last sent with `SessionEvent.status`.
   var statusText: String?
+  /// Set for a block that cannot be shown: the placeholder's detail line (flavor), redrawn on resize.
+  var placeholderDetail: String?
   fileprivate let dataSocketBox = RexLocked<RexWebSocket?>(nil)
 
   var sessionID = ""
@@ -106,6 +108,9 @@ public final class RexRemoteSession: @unchecked Sendable {
     do {
       let attached = try await link.connect()
       let view = link.view ?? attached
+      if target.exactBlock, let other = view.nonTerminalBlock(id: target.blockID) {
+        throw RexError.notTerminal(blockID: other.blockID, flavor: other.flavor ?? other.creatorName)
+      }
       guard let sessionID = link.sessionID,
             let block = view.preferredTerminalBlock(id: target.blockID, exact: target.exactBlock) else {
         throw RexError.notFound("terminal block in session \(link.sessionID ?? "?")")

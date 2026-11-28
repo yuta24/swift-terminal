@@ -53,6 +53,7 @@ extension RexRemoteSession: TerminalSessionProtocol {
   public func configureColors(_ values: [String: String]) {
     queue.async {
       self.appColors = values
+      if self.placeholderDetail != nil { self.renderPlaceholder() }
       self.screen?.configureColors(self.mergedColors())
       self.schedulePublish()
     }
@@ -67,6 +68,10 @@ extension RexRemoteSession: TerminalSessionProtocol {
       let size = RexGridSize(columns: max(1, columns), rows: max(1, rows),
                              cellWidth: max(1, cellWidth), cellHeight: max(1, cellHeight))
       self.requestedSize = size
+      if self.placeholderDetail != nil {
+        self.renderPlaceholder()
+        return
+      }
       // The grid follows the block's owner (rex1 resize); only the local cell size changes here,
       // so pixel-based selection and mouse math match this view.
       if let screen = self.screen {
@@ -256,12 +261,60 @@ extension RexRemoteSession {
     return .object(["session_id": .string(sessionID), "block_ids": .array([.string(blockID)])])
   }
 
-  /// Shows a connect failure in the pane instead of leaving it blank.
+  /// Shows a connect failure in the pane instead of leaving it blank. A block that is not a
+  /// terminal gets a quiet placeholder instead of an error.
   func showFailure(_ error: Error) {
+    if case let RexError.notTerminal(_, flavor) = error {
+      placeholderDetail = flavor ?? ""
+      renderPlaceholder()
+      return
+    }
     let size = requestedSize
     guard let screen = try? VTScreen(columns: size?.columns ?? 80, rows: size?.rows ?? 24) else { return }
     screen.feed(Data("\r\n  Rex: could not attach (\(error))\r\n".utf8))
     receive?(.frame(screen.frame()))
     receive?(.error("Rex: \(error)"))
+  }
+
+  static let placeholderMessage = "このペインは表示できません"
+
+  /// Redraws the placeholder for the current size and colors. On `queue`.
+  func renderPlaceholder() {
+    guard let detail = placeholderDetail else { return }
+    let size = requestedSize
+    guard let screen = Self.placeholderScreen(columns: size?.columns ?? 80, rows: size?.rows ?? 24,
+                                              detail: detail) else { return }
+    if let size {
+      screen.resize(columns: screen.columns, rows: screen.rowCount,
+                    cellWidth: size.cellWidth, cellHeight: size.cellHeight)
+    }
+    if !appColors.isEmpty { screen.configureColors(mergedColors()) }
+    receive?(.frame(screen.frame()))
+  }
+
+  /// A screen with the message centered, the detail (dim) under it, and no cursor.
+  static func placeholderScreen(columns: Int, rows: Int, detail: String) -> VTScreen? {
+    guard let screen = try? VTScreen(columns: max(1, columns), rows: max(1, rows)) else { return nil }
+    let lines = [(placeholderMessage, false)] + (detail.isEmpty ? [] : [(detail, true)])
+    var text = "\u{1b}[?25l"
+    let top = max(0, (rows - lines.count) / 2)
+    for (index, (line, dim)) in lines.enumerated() {
+      let column = max(0, (columns - displayWidth(line)) / 2)
+      text += "\u{1b}[\(top + index + 1);\(column + 1)H" + (dim ? "\u{1b}[2m" : "") + line + "\u{1b}[0m"
+    }
+    screen.feed(Data(text.utf8))
+    return screen
+  }
+
+  /// Terminal cells for `text`: 2 for East Asian wide characters, 1 otherwise. Enough to center
+  /// the placeholder.
+  static func displayWidth(_ text: String) -> Int {
+    text.unicodeScalars.reduce(0) { width, scalar in
+      switch scalar.value {
+      case 0x1100 ... 0x115F, 0x2E80 ... 0xA4CF, 0xAC00 ... 0xD7A3, 0xF900 ... 0xFAFF, 0xFE30 ... 0xFE4F,
+           0xFF00 ... 0xFF60, 0xFFE0 ... 0xFFE6: width + 2
+      default: width + 1
+      }
+    }
   }
 }
