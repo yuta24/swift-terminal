@@ -33,18 +33,32 @@ extension TerminalView {
     let firstRow = max(0, Int(dirtyRect.minY / cellSize.height))
     let lastRow = min(frame.rows.count, Int(ceil(dirtyRect.maxY / cellSize.height)))
     guard firstRow < lastRow else { return }
+    // One column more on the left: a wide grapheme may start just outside the dirty rect.
+    let firstColumn = max(0, Int(dirtyRect.minX / cellSize.width) - 1)
+    let lastColumn = Int(ceil(dirtyRect.maxX / cellSize.width))
+    let viewBackground = CellBackground.color(frame.background)
     for y in firstRow ..< lastRow {
       let row = frame.rows[y]
-      // Fill every background before drawing wide graphemes over spacer cells.
-      for (x, cell) in row.enumerated() {
-        let inverse = cell.flags & 16 != 0
-        let bg = cell.selected ? NSColor.selectedTextBackgroundColor :
-          (inverse ? cell.foreground.nsColor : cell.background.nsColor)
-        bg.setFill()
-        NSRect(x: CGFloat(x) * cellSize.width, y: CGFloat(y) * cellSize.height,
-               width: cellSize.width, height: cellSize.height).fill()
+      let end = min(row.count, lastColumn)
+      guard firstColumn < end else { continue }
+      // Fill every background before drawing wide graphemes over spacer cells. Cells in one
+      // colour are filled together; the view's background is already there.
+      var x = firstColumn
+      while x < end {
+        let fill = CellBackground(row[x])
+        var next = x + 1
+        while next < end, CellBackground(row[next]) == fill {
+          next += 1
+        }
+        if fill != viewBackground {
+          fill.nsColor.setFill()
+          NSRect(x: CGFloat(x) * cellSize.width, y: CGFloat(y) * cellSize.height,
+                 width: CGFloat(next - x) * cellSize.width, height: cellSize.height).fill()
+        }
+        x = next
       }
-      for (x, cell) in row.enumerated() {
+      for x in firstColumn ..< end {
+        let cell = row[x]
         guard cell.width > 0, !cell.text.isEmpty, cell.flags & 32 == 0 else { continue }
         let inverse = cell.flags & 16 != 0
         let fg = cell.selected ? NSColor.selectedTextColor :
@@ -96,6 +110,27 @@ extension TerminalView {
     NSColor.black.withAlphaComponent(0.6).setFill()
     NSBezierPath(roundedRect: badge, xRadius: 5, yRadius: 5).fill()
     text.draw(at: NSPoint(x: badge.minX + 6, y: badge.minY + 2), withAttributes: attributes)
+  }
+
+  /// The colour a cell's background is filled with: the selection, or its own (inverse) colour.
+  private enum CellBackground: Equatable {
+    case selection
+    case color(TerminalColor)
+
+    init(_ cell: TerminalCell) {
+      if cell.selected {
+        self = .selection
+      } else {
+        self = .color(cell.flags & 16 != 0 ? cell.foreground : cell.background)
+      }
+    }
+
+    var nsColor: NSColor {
+      switch self {
+      case .selection: NSColor.selectedTextBackgroundColor
+      case let .color(color): color.nsColor
+      }
+    }
   }
 
   var cursorRect: NSRect {

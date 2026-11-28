@@ -254,7 +254,8 @@ struct PerformanceBench {
           ],
           notes: [
             "mode": "offscreen cacheDisplay, 30 warm iterations",
-            "view": "\(Int(size.width))x\(Int(size.height))"
+            "view": "\(Int(size.width))x\(Int(size.height))",
+            "bitmap_px": "\(bitmap.pixelsWide)x\(bitmap.pixelsHigh)"
           ]
         ))
       }
@@ -314,6 +315,108 @@ struct PerformanceBench {
             "fed_lines": Double(lineCount)
           ],
           notes: ["mode": "native VT search with 64MiB scrollback cap, 5 iterations"]
+        ))
+      }
+    }
+  }
+}
+
+/// Render cases added with partial redraw: explicit 1x/2x scales and a one-row update.
+extension PerformanceBench {
+  /// The same full render as `offscreenRender`, into a bitmap of an explicit scale: 1x, and 2x
+  /// (Retina). `offscreenRender` follows the main screen's scale (2x on a Retina display).
+  @Test @MainActor func offscreenRenderScaled() throws {
+    _ = NSApplication.shared
+    for scale in [1, 2] {
+      for (columns, rows) in [(80, 24), (120, 40), (200, 60)] {
+        for workload in Workload.allCases {
+          try renderScaled(scale: scale, columns: columns, rows: rows, workload: workload)
+        }
+      }
+    }
+  }
+
+  @MainActor private func renderScaled(scale: Int, columns: Int, rows: Int, workload: Workload) throws {
+    let screen = try VTScreen(columns: columns, rows: rows)
+    screen.feed(workload.data(bytes: columns * rows * 8, columns: columns))
+    let view = TerminalView(frame: .zero)
+    defer { view.teardown() }
+    let size = NSSize(width: view.cellSize.width * CGFloat(columns),
+                      height: view.cellSize.height * CGFloat(rows))
+    view.setFrameSize(size)
+    view.terminalFrame = screen.frame()
+    let bitmap = try #require(NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+    ))
+    bitmap.size = size
+    let samples = try measure(iterations: 30, warmup: 5) {
+      view.cacheDisplay(in: view.bounds, to: bitmap)
+    }
+    PerfStore.shared.add(PerfCase(
+      name: "render@\(scale)x \(workload.rawValue) \(columns)x\(rows)",
+      metrics: [
+        "warm_median_ms": median(samples),
+        "warm_min_ms": samples.min() ?? 0,
+        "warm_max_ms": samples.max() ?? 0
+      ],
+      notes: [
+        "mode": "offscreen cacheDisplay into a \(scale)x bitmap, 30 warm iterations",
+        "bitmap_px": "\(bitmap.pixelsWide)x\(bitmap.pixelsHigh)"
+      ]
+    ))
+  }
+
+  /// A frame where only one row changed: the cost of comparing it with the last frame and
+  /// redrawing what changed (drawn at 2x, clipped per dirty rect as AppKit does).
+  @Test @MainActor func oneRowUpdate() throws {
+    _ = NSApplication.shared
+    for (columns, rows) in [(80, 24), (120, 40), (200, 60)] {
+      for workload in [Workload.ansi, Workload.utf8] {
+        let screen = try VTScreen(columns: columns, rows: rows)
+        screen.feed(workload.data(bytes: columns * rows * 8, columns: columns))
+        // Two separate snapshots, as the session sends them: no row shares storage with the
+        // other frame, so comparing them compares every cell. The cursor is saved and restored.
+        let base = screen.frame()
+        let target = rows / 2
+        screen.feed(Data("\u{1b}7\u{1b}[\(target + 1);1H\u{1b}[0m\(String(repeating: "x", count: 10))\u{1b}8".utf8))
+        let changed = screen.frame()
+        let view = TerminalView(frame: .zero)
+        defer { view.teardown() }
+        let size = NSSize(width: view.cellSize.width * CGFloat(columns),
+                          height: view.cellSize.height * CGFloat(rows))
+        view.setFrameSize(size)
+        let harness = try RenderHarness(size: size, scale: 2)
+        view.terminalFrame = base
+        harness.draw(view, rects: [view.bounds])
+
+        var flip = false
+        let fullSamples = try measure(iterations: 30, warmup: 5) {
+          flip.toggle()
+          view.terminalFrame = flip ? changed : base
+          harness.draw(view, rects: [view.bounds])
+        }
+        view.terminalFrame = base
+        let updateSamples = try measure(iterations: 30, warmup: 5) {
+          flip.toggle()
+          let rects = view.applyFrame(flip ? changed : base) ?? [view.bounds]
+          harness.draw(view, rects: rects)
+        }
+        let compareSamples = try measure(iterations: 30, warmup: 5) {
+          _ = TerminalView.changedRows(from: base, to: changed)
+        }
+        let rowsChanged = TerminalView.changedRows(from: base, to: changed)?.count ?? -1
+        PerfStore.shared.add(PerfCase(
+          name: "one-row update@2x \(workload.rawValue) \(columns)x\(rows)",
+          metrics: [
+            "full_redraw_median_ms": median(fullSamples),
+            "update_median_ms": median(updateSamples),
+            "update_max_ms": updateSamples.max() ?? 0,
+            "row_compare_median_ms": median(compareSamples),
+            "rows_changed": Double(rowsChanged)
+          ],
+          notes: ["mode": "alternate two frames differing in one row; update = applyFrame + draw dirty rects"]
         ))
       }
     }

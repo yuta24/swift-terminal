@@ -11,7 +11,7 @@ public struct TerminalColor: Sendable, Equatable {
   }
 }
 
-public struct TerminalCell: Sendable {
+public struct TerminalCell: Sendable, Equatable {
   public var text: String
   public var foreground: TerminalColor
   public var background: TerminalColor
