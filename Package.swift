@@ -36,6 +36,10 @@ let package = Package(
         .linkedFramework("QuartzCore")
       ]
     ),
+    .executableTarget(
+      name: "RexProbe",
+      dependencies: ["TerminalSession"]
+    ),
     .testTarget(
       name: "TerminalTests",
       dependencies: ["Terminal", "TerminalSession"],

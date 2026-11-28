@@ -23,11 +23,18 @@ final class VTScreen {
   var columns = 80
   var rowCount = 24
 
+  /// `adopting` takes ownership of a terminal restored from a Ghostty snapshot (remote sessions);
+  /// its size and colors are kept as restored.
   init(columns: Int = 80, rows: Int = 24,
-       scrollbackMaxBytes: Int = SessionConfiguration.defaultScrollbackMaxBytes) throws {
-    var terminal: GhosttyTerminal?
-    guard ghostty_terminal_new(nil, &terminal, UInt16(columns), UInt16(rows)) == GHOSTTY_SUCCESS,
-          let terminal else { throw POSIXError(.ENOMEM) }
+       scrollbackMaxBytes: Int = SessionConfiguration.defaultScrollbackMaxBytes,
+       adopting restored: GhosttyTerminal? = nil) throws {
+    var terminal: GhosttyTerminal? = restored
+    if terminal == nil {
+      guard ghostty_terminal_new(nil, &terminal, UInt16(columns), UInt16(rows)) == GHOSTTY_SUCCESS else {
+        throw POSIXError(.ENOMEM)
+      }
+    }
+    guard let terminal else { throw POSIXError(.ENOMEM) }
     self.terminal = terminal
     var state: GhosttyRenderState?
     var iterator: GhosttyRenderStateRowIterator?
@@ -57,12 +64,18 @@ final class VTScreen {
     self.keyEncoder = keyEncoder
     self.mouseEncoder = mouseEncoder
     self.selectionGesture = selectionGesture
-    self.columns = columns
-    rowCount = rows
+    var restoredColumns = UInt16(clamping: columns)
+    var restoredRows = UInt16(clamping: rows)
+    if restored != nil {
+      ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_COLS, &restoredColumns)
+      ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_ROWS, &restoredRows)
+    }
+    self.columns = Int(restoredColumns)
+    rowCount = Int(restoredRows)
     var scrollbackBytes = max(0, scrollbackMaxBytes)
     ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &scrollbackBytes)
     installCallbacks()
-    configureColors([:])
+    if restored == nil { configureColors([:]) }
   }
 
   deinit {
