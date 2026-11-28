@@ -215,17 +215,21 @@ struct RexSnapshotTests {
     let tail = bytes("\u{1b}[1;1HPTY!")
 
     let queue = RexByteQueue()
-    let restoration = Task {
-      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RestoredTerminal, Error>) in
-        DispatchQueue.global().async { continuation.resume(with: Result { try RexSnapshot.restore(from: queue) }) }
+    // Deliver the snapshot and the first live bytes in 7-byte pieces, as a socket might, while
+    // the decoder reads on another thread. (`RestoredTerminal` carries a C handle and is not
+    // `Sendable`, so it comes back through the continuation, not a `Task`.)
+    let wire = snapshot + tail
+    DispatchQueue.global().async {
+      for start in stride(from: 0, to: wire.count, by: 7) {
+        queue.append(wire.subdata(in: start ..< min(start + 7, wire.count)))
       }
     }
-    // Deliver the snapshot and the first live bytes in 7-byte pieces, as a socket might.
-    let wire = snapshot + tail
-    for start in stride(from: 0, to: wire.count, by: 7) {
-      queue.append(wire.subdata(in: start ..< min(start + 7, wire.count)))
+    let restored = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<
+      RestoredTerminal,
+      Error
+    >) in
+      DispatchQueue.global().async { continuation.resume(with: Result { try RexSnapshot.restore(from: queue) }) }
     }
-    let restored = try await restoration.value
     #expect(restored.consumedBytes == snapshot.count)
 
     let screen = try VTScreen(adopting: restored.handle)

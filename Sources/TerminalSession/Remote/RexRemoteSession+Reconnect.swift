@@ -15,18 +15,24 @@ extension RexRemoteSession {
     RexSessionLink.backoff(attempt)
   }
 
-  var isClosed: Bool {
-    queue.sync { closed }
-  }
-
   // MARK: - Data stream
 
-  /// Reads the terminal stream, resuming dropped data connections with the exact byte count.
-  func runDataStream(first: RexWebSocket, bytes: RexByteQueue,
-                     handshake: RexOneShot<RexDataHandshake.Welcome>) async {
+  /// Reads attempt `id`'s terminal stream, resuming dropped data connections with the exact byte
+  /// count. Off the actor (like the reads); it enters the actor for the attempt's socket and
+  /// counters. However it ends, it fails the handshake if still waiting and closes `bytes`.
+  nonisolated func runDataStream(attempt id: Int, first: RexWebSocket, bytes: RexByteQueue,
+                                 handshake: RexOneShot<RexDataHandshake.Welcome>) async {
+    let error = await readStream(attempt: id, first: first, bytes: bytes, handshake: handshake)
+    await handshake.resolve(.failure(error ?? RexError.connectionClosed("data connection closed")))
+    bytes.close(error)
+  }
+
+  /// Returns how the stream ended: nil when it closed normally.
+  nonisolated private func readStream(attempt id: Int, first: RexWebSocket, bytes: RexByteQueue,
+                                      handshake: RexOneShot<RexDataHandshake.Welcome>) async -> Error? {
     var stream = RexDataStreamState()
     var socket: RexWebSocket? = first
-    var attempt = 0
+    var retries = 0
     var lastError: Error?
     while !Task.isCancelled {
       if let current = socket {
@@ -37,36 +43,36 @@ extension RexRemoteSession {
         } catch {
           lastError = error
         }
-        if stream.connections > connectionsBefore { attempt = 0 }
+        if stream.connections > connectionsBefore { retries = 0 }
       }
-      guard !isClosed, !Task.isCancelled, RexDataStreamState.canResume(after: lastError),
-            let resume = stream.resumeMessage(), attempt < Self.maxReconnectAttempts else {
-        let error = lastError ?? RexError.connectionClosed("data connection closed")
-        await handshake.resolve(.failure(error))
-        bytes.close(lastError)
-        return
-      }
+      guard await isOpen(id), !Task.isCancelled, RexDataStreamState.canResume(after: lastError),
+            let resume = stream.resumeMessage(), retries < Self.maxReconnectAttempts else { return lastError }
       stream.connectionLost()
-      attempt += 1
-      try? await Task.sleep(for: Self.backoff(attempt))
-      // A restart replaced this stream while it slept.
-      guard !Task.isCancelled else { return }
+      retries += 1
+      try? await Task.sleep(for: Self.backoff(retries))
+      // The attempt is closed (pane closed, restart): the new connection is not opened, or not
+      // used. Only the attempt's own socket is replaced.
       let next = RexWebSocket(socketPath: socketPath, resource: "/api/data", subprotocol: RexAPI.dataSubprotocol)
+      guard !Task.isCancelled, await useResumeSocket(next, for: id) else { return Self.attemptClosed }
       do {
         try await next.connect()
-        next.sendBinary(resume)
-        dataSocket = next
+        guard await sendResume(resume, on: next, for: id) else { return Self.attemptClosed }
         socket = next
-        queue.async { self.messageCounts["data_resume", default: 0] += 1 }
       } catch {
         lastError = error
         socket = nil
       }
     }
+    return lastError
   }
 
-  private func read(_ socket: RexWebSocket, stream: inout RexDataStreamState, bytes: RexByteQueue,
-                    handshake: RexOneShot<RexDataHandshake.Welcome>) async throws {
+  /// How a closed attempt's stream ends.
+  nonisolated static var attemptClosed: Error {
+    RexError.connectionClosed("data connection closed")
+  }
+
+  nonisolated private func read(_ socket: RexWebSocket, stream: inout RexDataStreamState, bytes: RexByteQueue,
+                                handshake: RexOneShot<RexDataHandshake.Welcome>) async throws {
     for try await message in socket.messages {
       guard case let .binary(chunk) = message else { continue }
       switch try stream.receive(chunk) {
@@ -82,7 +88,7 @@ extension RexRemoteSession {
 
   static let reconnectingStatus = "Rex: 再接続中…"
 
-  /// Sends `SessionEvent.status` when it changes. On `queue`.
+  /// Sends `SessionEvent.status` when it changes.
   func setStatus(_ text: String?) {
     guard text != statusText else { return }
     statusText = text
@@ -90,21 +96,16 @@ extension RexRemoteSession {
   }
 
   /// Drops the current stream and opens a new one with a new ticket and a fresh snapshot.
-  /// On `queue`; does nothing while a restart is running.
+  /// Does nothing while a restart is running.
   func restartStream() {
     guard !closed, restartTask == nil else { return }
     messageCounts["data_restart", default: 0] += 1
     setStatus(Self.reconnectingStatus)
-    // Callbacks from the old stream are ignored from here on.
-    streamGeneration += 1
-    let oldPump = pump
-    let oldSocket = dataSocket
-    pump = nil
+    // The live attempt is closed first: its late callbacks find it gone.
+    if let live = currentAttempt { endAttempt(live) }
     let first = restartCount
     restartCount += 1
     restartTask = Task { [weak self] in
-      oldPump?.cancel()
-      oldSocket?.close()
       await self?.runRestart(firstAttempt: first)
     }
   }
@@ -118,7 +119,7 @@ extension RexRemoteSession {
       while link.isDown, link.isUsable, !Task.isCancelled {
         try? await Task.sleep(for: .milliseconds(250))
       }
-      guard !Task.isCancelled, !isClosed else { return }
+      guard !Task.isCancelled, !closed else { return }
       guard link.isUsable else {
         restartFailed("Rex control connection lost")
         return
@@ -129,45 +130,40 @@ extension RexRemoteSession {
       }
       do {
         let opened = try await openStream()
-        queue.async { self.restartSucceeded(opened) }
+        restartSucceeded(opened)
         return
       } catch {
+        // Closed meanwhile (`openStream` gave up): not a failed attempt.
+        if closed || Task.isCancelled { return }
         if Self.isFinalRestartError(error) {
           restartFailed("Rex: \(error)")
           return
         }
-        queue.async { self.messageCounts["data_restart_failed", default: 0] += 1 }
+        messageCounts["data_restart_failed", default: 0] += 1
       }
     }
   }
 
   private func restartSucceeded(_ opened: OpenedStream) {
     restartTask = nil
-    guard !closed else {
-      opened.pump.cancel()
-      dataSocket?.close()
-      return
-    }
     install(opened)
     if !controlDown { setStatus(nil) }
     // A stream that stays up for 30 s resets the restart backoff.
-    let generation = streamGeneration
-    queue.asyncAfter(deadline: .now() + .seconds(30)) {
-      if generation == self.streamGeneration { self.restartCount = 0 }
+    let attempt = opened.attempt
+    enqueue(after: .seconds(30)) { session in
+      if attempt == session.currentAttempt { session.restartCount = 0 }
     }
   }
 
   private func restartFailed(_ message: String) {
-    queue.async {
-      self.restartTask = nil
-      guard !self.closed else { return }
-      self.setStatus(nil)
-      self.receive?(.error(message))
-    }
+    restartTask = nil
+    guard !closed else { return }
+    setStatus(nil)
+    receive?(.error(message))
   }
 
   /// `data.connect` failures that another attempt cannot fix: the session or block is gone.
-  static func isFinalRestartError(_ error: Error) -> Bool {
+  nonisolated static func isFinalRestartError(_ error: Error) -> Bool {
     if case let RexError.remote(code, _, _) = error {
       return ["session_not_found", "not_found", "bad_request", "forbidden"].contains(code)
     }

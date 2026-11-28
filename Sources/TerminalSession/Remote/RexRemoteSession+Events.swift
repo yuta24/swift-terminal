@@ -1,7 +1,7 @@
 import Foundation
 
 extension RexRemoteSession {
-  /// Link events, on the session queue.
+  /// Link events, on the actor.
   func handleLink(_ event: RexSessionLink.Event) {
     guard !closed else { return }
     switch event {
@@ -10,14 +10,12 @@ extension RexRemoteSession {
     case .sessionDestroyed:
       setStatus(nil)
       receive?(.error("Rex session was destroyed"))
-    case .connectionLost:
+    case let .connectionLost(generation):
       setStatus(Self.reconnectingStatus)
-      connectionGeneration += 1
-      if writes.inFlight != nil {
-        // Its answer is gone with the connection; it may have been typed already.
-        writes.abandonInFlight()
-        messageCounts["abandoned_write", default: 0] += 1
-      }
+      // Its answer is gone with the connection; it may have been typed already. Only here, and
+      // only for a write on that connection: a data stream that reconnects keeps the control
+      // connection, and a write sent on a newer one stays in flight.
+      abandonWriteInFlight(lostControl: generation)
       sentSize = nil
     case let .reconnected(resumed):
       if resumed {
@@ -27,14 +25,16 @@ extension RexRemoteSession {
         // one now (new ticket, fresh snapshot).
         restartStream()
       }
-      Task { [weak self] in
-        guard let self else { return }
-        // A resumed owner gets its blocks back unless someone else took them meanwhile.
-        if !resumed { await claimOwnership() }
-        queue.async {
-          self.pumpWrites()
-          self.scheduleResize()
-        }
+      // Input and the size go now, without waiting for the claim: a resize from a client that
+      // is not the owner applies once it becomes the owner (`com.superlogical.terminal.resize`).
+      pumpWrites()
+      scheduleResize()
+      // A resumed owner gets its blocks back unless someone else took them meanwhile. A claim
+      // whose answer was lost with the old connection is asked again. Decided and reserved here,
+      // on the actor: a task that starts late sends nothing once an answer was taken, and a
+      // claim already running only sends once more.
+      if !resumed || claimPending, reserveClaim() {
+        startClaims(testable: true)
       }
     default:
       break

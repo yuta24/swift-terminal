@@ -24,122 +24,135 @@ struct RexGridSize: Equatable {
 /// Replies the mirror would send to the PTY (DSR, DA, ...) are dropped: the server's terminal
 /// answers those itself.
 extension RexRemoteSession: TerminalSessionProtocol {
-  public func start(receive: @escaping @Sendable (SessionEvent) -> Void) throws {
-    queue.sync { self.receive = receive }
-    let task = Task { [weak self] in
-      guard let self else { return }
+  /// Connects in the background (once per pane, like `connect`); a failure shows in the pane.
+  nonisolated public func start(receive: @escaping @Sendable (SessionEvent) -> Void) throws {
+    enqueue { session in
       do {
-        _ = try await connect(receive: receive)
-        if queue.sync(execute: { closed }) {
-          close()
-          return
-        }
-        await claimOwnership()
+        try session.beginConnect(receive: receive)
       } catch {
-        queue.async { self.showFailure(error) }
+        if !session.closed { receive(.error("Rex: \(error)")) }
+        return
       }
+      session.connectTask = Task { await session.runStart() }
     }
-    queue.sync { connectTask = task }
   }
 
-  public func send(_ data: Data) {
-    queue.async { self.enqueueWrite(data) }
+  nonisolated public func send(_ data: Data) {
+    enqueue { $0.enqueueWrite(data) }
   }
 
-  public func key(_ input: TerminalKeyInput) {
+  nonisolated public func key(_ input: TerminalKeyInput) {
     mutateInput { $0.key(input) }
   }
 
-  public func configureColors(_ values: [String: String]) {
-    queue.async {
-      self.appColors = values
-      if self.placeholderDetail != nil { self.renderPlaceholder() }
-      self.screen?.configureColors(self.mergedColors())
-      self.schedulePublish()
+  nonisolated public func configureColors(_ values: [String: String]) {
+    enqueue { session in
+      session.appColors = values
+      if session.placeholderDetail != nil { session.renderPlaceholder() }
+      session.screen?.configureColors(session.mergedColors())
+      session.schedulePublish()
     }
   }
 
-  public func paste(_ text: String) {
+  nonisolated public func paste(_ text: String) {
     mutateInput { $0.paste(text) }
   }
 
-  public func resize(columns: Int, rows: Int, cellWidth: Int, cellHeight: Int) {
-    queue.async {
+  nonisolated public func resize(columns: Int, rows: Int, cellWidth: Int, cellHeight: Int) {
+    enqueue { session in
       let size = RexGridSize(columns: max(1, columns), rows: max(1, rows),
                              cellWidth: max(1, cellWidth), cellHeight: max(1, cellHeight))
-      self.requestedSize = size
-      if self.placeholderDetail != nil {
-        self.renderPlaceholder()
+      session.requestedSize = size
+      if session.placeholderDetail != nil {
+        session.renderPlaceholder()
         return
       }
       // The grid follows the block's owner (rex1 resize); only the local cell size changes here,
       // so pixel-based selection and mouse math match this view.
-      if let screen = self.screen {
+      if let screen = session.screen {
         screen.resize(columns: screen.columns, rows: screen.rowCount,
                       cellWidth: size.cellWidth, cellHeight: size.cellHeight)
       }
-      self.scheduleResize()
+      session.scheduleResize()
     }
   }
 
-  public func scroll(delta: Int) {
+  nonisolated public func scroll(delta: Int) {
     mutate { $0.scroll(tag: GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA, value: delta) }
   }
 
-  public func scroll(toRow row: Int) {
+  nonisolated public func scroll(toRow row: Int) {
     mutate { $0.scroll(tag: GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW, value: row) }
   }
 
-  public func select(_ input: TerminalSelectionInput) {
+  nonisolated public func select(_ input: TerminalSelectionInput) {
     mutate { $0.select(input) }
   }
 
-  public func selectAll() {
+  nonisolated public func selectAll() {
     mutate { $0.selectAll() }
   }
 
-  public func copySelection() {
+  nonisolated public func copySelection() {
     mutate { $0.copySelection() }
   }
 
-  public func search(_ query: String?) {
+  nonisolated public func search(_ query: String?) {
     mutate { $0.search(query) }
   }
 
-  public func navigateSearch(forward: Bool) {
+  nonisolated public func navigateSearch(forward: Bool) {
     mutate { $0.navigateSearch(forward: forward) }
   }
 
-  public func mouse(x: Double, y: Double, button: UInt32, action: UInt32, modifiers: UInt16) {
+  nonisolated public func mouse(x: Double, y: Double, button: UInt32, action: UInt32, modifiers: UInt16) {
     mutateInput { $0.mouse(x: x, y: y, button: button, action: action, modifiers: modifiers) }
   }
 
-  public func focus(_ focused: Bool) {
+  nonisolated public func focus(_ focused: Bool) {
     mutateInput { $0.focus(focused) }
   }
 }
 
-// MARK: - Queue-confined helpers
+// MARK: - Actor helpers
 
 extension RexRemoteSession {
+  /// `start`'s connect, then the claim. On the actor.
+  private func runStart() async {
+    do {
+      _ = try await attach()
+    } catch {
+      // Closed while connecting: nothing to show, whatever the error.
+      guard !closed else { return }
+      // Closed now, before anything queued later; the failure is shown after what is already
+      // queued (a resize there sizes the failure screen).
+      finishClose()
+      enqueue { $0.showFailure(error) }
+      return
+    }
+    if reserveClaim() { startClaims(testable: false) }
+  }
+
   func mergedColors() -> [String: String] {
     remoteTheme.merging(appColors) { _, app in app }
   }
 
-  func mutate(_ action: @escaping @Sendable (VTScreen) -> Void) {
-    queue.async {
-      guard !self.closed, let screen = self.screen else { return }
+  nonisolated func mutate(_ action: @escaping @Sendable (VTScreen) -> Void) {
+    enqueue { session in
+      guard !session.closed, let screen = session.screen else { return }
       action(screen)
-      self.schedulePublish()
+      session.schedulePublish()
     }
   }
 
   /// Runs an encoder on the mirror and forwards what it writes.
-  func mutateInput(_ action: @escaping @Sendable (VTScreen) -> Void) {
-    mutate { screen in
-      self.forwardingInput = true
+  nonisolated func mutateInput(_ action: @escaping @Sendable (VTScreen) -> Void) {
+    enqueue { session in
+      guard !session.closed, let screen = session.screen else { return }
+      session.forwardingInput = true
       action(screen)
-      self.forwardingInput = false
+      session.forwardingInput = false
+      session.schedulePublish()
     }
   }
 
@@ -159,14 +172,15 @@ extension RexRemoteSession {
   }
 
   func pumpWrites() {
-    guard !closed, !controlDown, let control, !sessionID.isEmpty,
-          let text = writes.next(maxMessageBytes: maxMessageBytes) else { return }
+    guard !closed, let current = link.currentControl, !sessionID.isEmpty,
+          let text = writes.next(maxMessageBytes: maxMessageBytes, control: current.generation) else { return }
     let payload = JSONValue.object([
       "session_id": .string(sessionID),
       "block_id": .string(blockID),
       "args": .object(["data": .string(text)])
     ])
-    let generation = connectionGeneration
+    let control = current.control
+    let write = writes.inFlightID
     Task { [weak self] in
       let failure: Error?
       do {
@@ -175,14 +189,14 @@ extension RexRemoteSession {
       } catch {
         failure = error
       }
-      guard let self else { return }
-      queue.async { self.writeFinished(generation: generation, failure: failure) }
+      self?.enqueue { $0.writeFinished(write, failure: failure) }
     }
   }
 
-  private func writeFinished(generation: Int, failure: Error?) {
-    // A write from an older connection was already abandoned on reconnect.
-    guard generation == connectionGeneration else { return }
+  private func writeFinished(_ write: Int?, failure: Error?) {
+    // Only the answer to the write in flight itself: one that was abandoned with its connection
+    // changes nothing, whatever is in flight now.
+    guard let write, writes.inFlightID == write else { return }
     if let failure {
       if case RexError.notSent = failure {
         // Never left this machine: send it after the reconnect.
@@ -204,12 +218,15 @@ extension RexRemoteSession {
   func scheduleResize() {
     guard ownership != .observe, screen != nil, !resizeScheduled, !closed else { return }
     resizeScheduled = true
-    queue.asyncAfter(deadline: .now() + .milliseconds(40)) { self.sendResize() }
+    enqueue(after: .milliseconds(40)) { $0.sendResize() }
   }
 
   private func sendResize() {
     resizeScheduled = false
-    guard !closed, let control, let size = requestedSize, size != sentSize else { return }
+    guard !closed, let current = link.currentControl, let size = requestedSize,
+          size != sentSize else { return }
+    let control = current.control
+    let generation = current.generation
     sentSize = size
     let payload = JSONValue.object([
       "session_id": .string(sessionID),
@@ -225,33 +242,94 @@ extension RexRemoteSession {
       do {
         _ = try await control.call("com.superlogical.terminal.resize", payload)
       } catch {
-        guard let self else { return }
-        queue.async {
-          self.sentSize = nil
-          self.receive?(.error("Rex resize: \(error)"))
+        self?.enqueue { session in
+          // No answer from the current connection (an older one, lost, or after close) changes
+          // nothing; the reconnect sends the size again. A protocol violation is shown all the same.
+          guard session.isCurrent(failure: error, controlGeneration: generation) else {
+            if session.isShownViolation(error) { session.receive?(.error("Rex resize: \(error)")) }
+            return
+          }
+          session.sentSize = nil
+          session.receive?(.error("Rex resize: \(error)"))
         }
       }
     }
   }
 
-  func claimOwnership() async {
-    guard ownership != .observe, let control else { return }
+  /// Marks the claim pending and reserves it, synchronously on the actor: one `own_block` at a
+  /// time per pane. True when the caller must now run it (`runClaims`). While one runs, it only
+  /// marks it, and the running claim sends once more on the control connection current then,
+  /// unless its answer was taken.
+  func reserveClaim() -> Bool {
+    guard !closed, ownership != .observe else { return false }
+    claimPending = true
+    guard !claimRunning else {
+      claimAgain = true
+      return false
+    }
+    claimRunning = true
+    return true
+  }
+
+  /// Runs the claim `reserveClaim` reserved in a new task, kept as `claimTask`. `testable`: a
+  /// reconnect's claim, which `claimTaskForTesting` starts instead when set (`claimTask` then ends
+  /// when its `run` does).
+  func startClaims(testable: Bool) {
+    let run: @Sendable () async -> Void = { [weak self] in await self?.runClaims() }
+    guard testable, let start = claimTaskForTesting else {
+      claimTask = Task { await run() }
+      return
+    }
+    let (ended, end) = AsyncStream<Void>.makeStream()
+    start {
+      await run()
+      end.finish()
+    }
+    claimTask = Task {
+      for await _ in ended {}
+    }
+  }
+
+  /// Runs the claim `reserveClaim` reserved. Sends nothing once an answer was taken (or the pane
+  /// closed), even if it starts late.
+  func runClaims() async {
+    while claimPending, !closed {
+      claimAgain = false
+      await sendClaim()
+      guard claimAgain else { break }
+    }
+    claimRunning = false
+  }
+
+  /// One `own_block` on the current control connection. Its answer clears `claimPending`.
+  private func sendClaim() async {
+    // No control connection now: the reconnect asks again.
+    guard !closed, let current = link.currentControl else { return }
     let payload = JSONValue.object([
       "session_id": .string(sessionID),
       "block_ids": .array([.string(blockID)]),
       "mode": .string(ownership.rawValue)
     ])
     do {
-      let result = try await control.call("session.own_block", payload)
+      let result = try await current.control.call("session.own_block", payload)
+      // An answer from an older control connection, or after close, changes nothing.
+      guard isCurrent(controlGeneration: current.generation) else { return }
+      claimPending = false
       let owner = result["blocks"]?.array?.first?["owner"]?.string
-      let me = link.clientID
-      queue.async {
-        self.messageCounts[owner != nil && owner == me ? "owner" : "owner_queued", default: 0] += 1
-        self.sentSize = nil
-        self.scheduleResize()
-      }
+      // The client this request went as.
+      let me = current.clientID
+      messageCounts[owner != nil && owner == me ? "owner" : "owner_queued", default: 0] += 1
+      sentSize = nil
+      scheduleResize()
     } catch {
-      queue.async { self.receive?(.error("Rex own_block: \(error)")) }
+      // Not an answer from the current connection: still pending, asked again after the reconnect.
+      // A protocol violation is shown all the same (its cause would show nowhere else).
+      guard isCurrent(failure: error, controlGeneration: current.generation) else {
+        if isShownViolation(error) { receive?(.error("Rex own_block: \(error)")) }
+        return
+      }
+      claimPending = false
+      receive?(.error("Rex own_block: \(error)"))
     }
   }
 
@@ -278,7 +356,7 @@ extension RexRemoteSession {
 
   static let placeholderMessage = "このペインは表示できません"
 
-  /// Redraws the placeholder for the current size and colors. On `queue`.
+  /// Redraws the placeholder for the current size and colors.
   func renderPlaceholder() {
     guard let detail = placeholderDetail else { return }
     let size = requestedSize
@@ -293,7 +371,7 @@ extension RexRemoteSession {
   }
 
   /// A screen with the message centered, the detail (dim) under it, and no cursor.
-  static func placeholderScreen(columns: Int, rows: Int, detail: String) -> VTScreen? {
+  nonisolated static func placeholderScreen(columns: Int, rows: Int, detail: String) -> VTScreen? {
     guard let screen = try? VTScreen(columns: max(1, columns), rows: max(1, rows)) else { return nil }
     let lines = [(placeholderMessage, false)] + (detail.isEmpty ? [] : [(detail, true)])
     var text = "\u{1b}[?25l"
@@ -308,7 +386,7 @@ extension RexRemoteSession {
 
   /// Terminal cells for `text`: 2 for East Asian wide characters, 1 otherwise. Enough to center
   /// the placeholder.
-  static func displayWidth(_ text: String) -> Int {
+  nonisolated static func displayWidth(_ text: String) -> Int {
     text.unicodeScalars.reduce(0) { width, scalar in
       switch scalar.value {
       case 0x1100 ... 0x115F, 0x2E80 ... 0xA4CF, 0xAC00 ... 0xD7A3, 0xF900 ... 0xFAFF, 0xFE30 ... 0xFE4F,

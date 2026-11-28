@@ -86,14 +86,14 @@ extension RexSessionLink {
   /// once it has expired the server starts a new client (`resumed` false) and the link attaches
   /// again.
   func controlLost(_ lost: RexControlClient) async {
-    let current = state.withLock { state -> Bool in
-      guard !state.closed, state.control === lost else { return false }
+    let generation = state.withLock { state -> Int? in
+      guard !state.closed, state.control === lost else { return nil }
       state.down = true
-      return true
+      return state.controlGeneration
     }
-    guard current, !Task.isCancelled else { return }
+    guard let generation, !Task.isCancelled else { return }
     count("control_lost")
-    emit(.connectionLost)
+    emit(.connectionLost(generation: generation))
     var attempt = 0
     while true {
       attempt += 1
@@ -143,6 +143,7 @@ extension RexSessionLink {
     let installed = state.withLock { state -> Bool in
       guard !state.closed else { return false }
       state.control = next
+      state.controlGeneration += 1
       state.down = false
       state.clientID = welcome?.clientID ?? state.clientID
       state.counts[resumed ? "control_resumed" : "control_new_client", default: 0] += 1
