@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Layout and focus operations. Each one is a documented method; the new layout comes back
 /// through `session_view_changed` and `Event.view`, never from local edits.
@@ -145,27 +146,32 @@ extension RexSessionLink {
 }
 
 /// Shares one link per Rex session between panes and the tab that lays them out.
-public final class RexLinkRegistry: @unchecked Sendable {
+public final class RexLinkRegistry: Sendable {
   public static let shared = RexLinkRegistry()
 
-  private let links = RexLocked<[String: RexSessionLink]>([:])
+  private let links = Mutex<[String: RexSessionLink]>([:])
 
   /// The live link for the session, or a new one. The caller retains it.
+  ///
+  /// The existing link is counted under the registry lock and its own lock (`retainIfUsable`), so
+  /// a last `release()` on another thread either happens first (the link is closing: a new one is
+  /// made) or after this count (the link stays open).
   public func link(socketPath: String = RexAPI.defaultSocketPath, sessionID: String,
                    clientName: String = "swift-terminal") -> RexSessionLink {
     let key = socketPath + "\n" + sessionID
-    let link = links.withLock { links -> RexSessionLink in
-      if let existing = links[key], existing.isUsable { return existing }
+    return links.withLock { links -> RexSessionLink in
+      if let existing = links[key], existing.retainIfUsable() { return existing }
       let created = RexSessionLink(socketPath: socketPath, sessionID: sessionID, clientName: clientName)
       links[key] = created
-      created.onClose.value = { [weak self, weak created] in
-        self?.links.withLock { links in
-          if let created, links[key] === created { links[key] = nil }
+      created.onClose.withLock { onClose in
+        onClose = { [weak self, weak created] in
+          self?.links.withLock { links in
+            if let created, links[key] === created { links[key] = nil }
+          }
         }
       }
+      created.retain()
       return created
     }
-    link.retain()
-    return link
   }
 }

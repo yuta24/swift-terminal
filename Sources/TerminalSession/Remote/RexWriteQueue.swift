@@ -56,6 +56,11 @@ struct RexWriteQueue {
   private(set) var pending = Data()
   /// Input bytes of the write the server has not answered yet.
   private(set) var inFlight: Int?
+  /// Identifies the write in flight: only its own answer completes it.
+  private(set) var inFlightID: Int?
+  /// The control generation the write in flight went on: only losing that connection abandons it.
+  private(set) var inFlightControl: Int?
+  private var lastID = 0
   private var inFlightData = Data()
   private(set) var droppedBytes = 0
 
@@ -63,14 +68,18 @@ struct RexWriteQueue {
     pending.append(data)
   }
 
-  /// The next string to send, if nothing is in flight.
-  mutating func next(maxMessageBytes: Int) -> String? {
+  /// The next string to send, if nothing is in flight, sent on control generation `control`.
+  /// `inFlightID` names it.
+  mutating func next(maxMessageBytes: Int, control: Int = 0) -> String? {
     while inFlight == nil, !pending.isEmpty {
       let chunk = RexWriteChunker.take(from: pending, maxMessageBytes: maxMessageBytes)
       pending.removeFirst(chunk.consumed)
       droppedBytes += chunk.dropped
       guard !chunk.text.isEmpty else { continue }
       inFlight = chunk.consumed
+      inFlightControl = control
+      lastID += 1
+      inFlightID = lastID
       inFlightData = Data(chunk.text.utf8)
       return chunk.text
     }
@@ -80,6 +89,8 @@ struct RexWriteQueue {
   /// The server answered the write in flight (success or error).
   mutating func completed() {
     inFlight = nil
+    inFlightControl = nil
+    inFlightID = nil
     inFlightData = Data()
   }
 

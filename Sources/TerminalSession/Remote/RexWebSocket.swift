@@ -2,16 +2,17 @@ import Foundation
 import Network
 
 /// A client WebSocket over a Unix-domain socket (how the Rex Mac app's server is reached).
-/// All mutable state lives on `queue`. `messages` yields data/control-less messages; pings are
+/// An actor whose executor is `queue`, which is also the `NWConnection`'s queue: its callbacks
+/// enter the actor with `assumeIsolated`. `messages` yields data/control-less messages; pings are
 /// answered here and a close ends the stream (with an error unless the code is 1000).
-public final class RexWebSocket: @unchecked Sendable {
-  public let messages: AsyncThrowingStream<WebSocketMessage, Error>
-  private let continuation: AsyncThrowingStream<WebSocketMessage, Error>.Continuation
-  private let queue = DispatchQueue(label: "swift-terminal.rex.websocket")
-  private let socketPath: String
-  private let resource: String
-  private let subprotocol: String
-  private let key = WebSocketHandshake.makeKey()
+public actor RexWebSocket {
+  nonisolated public let messages: AsyncThrowingStream<WebSocketMessage, Error>
+  nonisolated private let continuation: AsyncThrowingStream<WebSocketMessage, Error>.Continuation
+  nonisolated private let queue = DispatchSerialQueue(label: "swift-terminal.rex.websocket")
+  nonisolated private let socketPath: String
+  nonisolated private let resource: String
+  nonisolated private let subprotocol: String
+  nonisolated private let key = WebSocketHandshake.makeKey()
   private var connection: NWConnection?
   private var handshakeBuffer = Data()
   private var handshakeDone = false
@@ -21,6 +22,10 @@ public final class RexWebSocket: @unchecked Sendable {
   private var assembler = WebSocketMessageAssembler()
   private var finished = false
   private var started = false
+
+  nonisolated public var unownedExecutor: UnownedSerialExecutor {
+    queue.asUnownedSerialExecutor()
+  }
 
   public init(socketPath: String, resource: String, subprotocol: String, maxPayload: Int = 16 << 20) {
     self.socketPath = socketPath
@@ -34,51 +39,71 @@ public final class RexWebSocket: @unchecked Sendable {
 
   public func connect(timeout: TimeInterval = 5) async throws {
     try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, Error>) in
-      queue.async { [weak self] in
-        guard let self else {
-          waiter.resume(throwing: RexError.connectionClosed("websocket released"))
-          return
-        }
-        guard !started else {
-          waiter.resume(throwing: RexError.protocolViolation("websocket already started"))
-          return
-        }
-        started = true
-        connectWaiter = waiter
-        let connection = NWConnection(to: .unix(path: socketPath), using: .tcp)
-        self.connection = connection
-        connection.stateUpdateHandler = { [weak self] state in self?.stateChanged(state) }
-        connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
-          guard let self, !handshakeDone else { return }
-          finish(RexError.timeout("websocket connect to \(resource)"))
-        }
+      guard !started else {
+        waiter.resume(throwing: RexError.protocolViolation("websocket already started"))
+        return
+      }
+      // Closed before it started: it never connects.
+      guard !finished else {
+        waiter.resume(throwing: RexError.connectionClosed("closed before the handshake finished"))
+        return
+      }
+      started = true
+      connectWaiter = waiter
+      let connection = NWConnection(to: .unix(path: socketPath), using: .tcp)
+      self.connection = connection
+      connection.stateUpdateHandler = { [weak self] state in
+        self?.assumeIsolated { $0.stateChanged(state) }
+      }
+      connection.start(queue: queue)
+      enqueue(after: .now() + timeout) { socket in
+        guard !socket.handshakeDone else { return }
+        socket.finish(RexError.timeout("websocket connect to \(socket.resource)"))
       }
     }
   }
 
-  public func sendText(_ text: String) {
-    queue.async { self.write(.text, Data(text.utf8)) }
+  nonisolated public func sendText(_ text: String) {
+    enqueue { $0.write(.text, Data(text.utf8)) }
   }
 
-  public func sendBinary(_ data: Data) {
-    queue.async { self.write(.binary, data) }
+  nonisolated public func sendBinary(_ data: Data) {
+    enqueue { $0.write(.binary, data) }
   }
 
   /// Drops the connection without a close frame, as a network failure would. The server keeps
   /// the client (and data stream) for a resume. Used by reconnect tests.
-  public func drop() {
-    queue.async { self.finish(RexError.connectionClosed("connection dropped")) }
+  nonisolated public func drop() {
+    enqueue { $0.finish(RexError.connectionClosed("connection dropped")) }
   }
 
-  public func close(code: UInt16 = 1000) {
-    queue.async {
-      guard !self.finished else { return }
-      self.write(.close, WebSocketFrameEncoder.closePayload(code: code)) { self.finish(nil) }
+  nonisolated public func close(code: UInt16 = 1000) {
+    enqueue { socket in
+      guard !socket.finished else { return }
+      // Not started yet: there is nothing to send a close frame on, and `connect` must not start.
+      guard socket.connection != nil else {
+        socket.finish(nil)
+        return
+      }
+      // Holds the socket until the close frame is out, as before.
+      socket.write(.close, WebSocketFrameEncoder.closePayload(code: code)) {
+        self.assumeIsolated { $0.finish(nil) }
+      }
     }
   }
 
-  // MARK: - Queue-confined
+  /// Runs `body` on the actor, after everything already queued (FIFO on `queue`).
+  nonisolated private func enqueue(_ body: @escaping @Sendable (isolated RexWebSocket) -> Void) {
+    queue.async { self.assumeIsolated(body) }
+  }
+
+  /// Like `enqueue`, at `deadline`, without keeping the socket alive until then.
+  nonisolated private func enqueue(after deadline: DispatchTime,
+                                   _ body: @escaping @Sendable (isolated RexWebSocket) -> Void) {
+    queue.asyncAfter(deadline: deadline) { [weak self] in self?.assumeIsolated(body) }
+  }
+
+  // MARK: - Actor-isolated
 
   private func stateChanged(_ state: NWConnection.State) {
     switch state {
@@ -87,7 +112,7 @@ public final class RexWebSocket: @unchecked Sendable {
       requestSent = true
       let request = WebSocketHandshake.request(path: resource, host: "localhost", key: key, subprotocol: subprotocol)
       connection?.send(content: request, completion: .contentProcessed { [weak self] error in
-        if let error { self?.finish(error) }
+        if let error { self?.assumeIsolated { $0.finish(error) } }
       })
       receiveNext()
     case let .failed(error), let .waiting(error):
@@ -101,14 +126,15 @@ public final class RexWebSocket: @unchecked Sendable {
 
   private func receiveNext() {
     connection?.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
-      guard let self else { return }
-      if let data, !data.isEmpty { handleBytes(data) }
-      if let error {
-        finish(error)
-      } else if isComplete {
-        finish(RexError.connectionClosed("end of stream"))
-      } else if !finished {
-        receiveNext()
+      self?.assumeIsolated { socket in
+        if let data, !data.isEmpty { socket.handleBytes(data) }
+        if let error {
+          socket.finish(error)
+        } else if isComplete {
+          socket.finish(RexError.connectionClosed("end of stream"))
+        } else if !socket.finished {
+          socket.receiveNext()
+        }
       }
     }
   }
@@ -167,7 +193,7 @@ public final class RexWebSocket: @unchecked Sendable {
       opcode: opcode, payload: payload, maskKey: WebSocketFrameEncoder.randomMaskKey()
     )
     connection.send(content: frame, completion: .contentProcessed { [weak self] error in
-      if let error { self?.finish(error) }
+      if let error { self?.assumeIsolated { $0.finish(error) } }
       completion?()
     })
   }

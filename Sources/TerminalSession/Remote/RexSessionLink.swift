@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// A shared control connection to one Rex session: attach, events, the newest `session.view`,
 /// reconnect, and layout operations. Every pane (`RexRemoteSession`) of the session uses one
@@ -6,12 +7,14 @@ import Foundation
 ///
 /// Users count themselves with `retain()` / `release()`; the last release closes the control
 /// connection. The server keeps the layout; the link never changes it locally.
-public final class RexSessionLink: @unchecked Sendable {
+public final class RexSessionLink: Sendable {
   public enum Event: Sendable {
     /// A newer `session.view` (after `session_view_changed`, a gap, or a reconnect).
     case view(RexSessionView)
-    /// The control connection dropped; a reconnect is running (until the link closes).
-    case connectionLost
+    /// The control connection with this `generation` dropped; a reconnect is running (until the
+    /// link closes). `generation` tells which connection: an event handled late must not touch
+    /// what was sent on a newer one.
+    case connectionLost(generation: Int)
     /// A new control connection is up. `resumed` false means a new client (blocks must be claimed again
     /// and data streams are gone).
     case reconnected(resumed: Bool)
@@ -21,6 +24,9 @@ public final class RexSessionLink: @unchecked Sendable {
 
   struct State {
     var control: RexControlClient?
+    /// Bumped each time `control` is replaced (connect, reconnect, close), so a pane can tell
+    /// whether an answer came on the connection that is current now.
+    var controlGeneration = 0
     var view: RexSessionView?
     var sessionID: String?
     var down = false
@@ -42,6 +48,9 @@ public final class RexSessionLink: @unchecked Sendable {
 
   static let maxReconnectAttempts = 7
 
+  /// What the first `connect` throws when the link closed before its attach came back.
+  static let closedWhileAttaching = "Rex link closed"
+
   static func backoff(_ attempt: Int) -> Duration {
     .milliseconds(250 << min(max(attempt, 1), 5))
   }
@@ -50,9 +59,9 @@ public final class RexSessionLink: @unchecked Sendable {
   let requestedSessionID: String?
   let requestedLabel: String?
   let clientName: String
-  let state = RexLocked(State())
+  let state = Mutex(State())
   /// Called once when the link closes (the registry drops it).
-  let onClose = RexLocked<(@Sendable () -> Void)?>(nil)
+  let onClose = Mutex<(@Sendable () -> Void)?>(nil)
 
   public init(socketPath: String = RexAPI.defaultSocketPath, sessionID: String? = nil,
               sessionLabel: String? = nil, clientName: String = "swift-terminal") {
@@ -75,6 +84,10 @@ public final class RexSessionLink: @unchecked Sendable {
 
   var control: RexControlClient? {
     state.withLock { $0.control }
+  }
+
+  var controlGeneration: Int {
+    state.withLock { $0.controlGeneration }
   }
 
   public var isDown: Bool {
@@ -110,11 +123,29 @@ public final class RexSessionLink: @unchecked Sendable {
   }
 
   public func release() {
-    let last = state.withLock { state -> Bool in
+    if releaseReference() { close() }
+  }
+
+  /// Drops one count. The last one marks the link closed under the same lock, so that
+  /// `retainIfUsable()` never hands out a link whose `close()` is about to run. Returns whether
+  /// this was the last count (the caller then calls `close()`).
+  func releaseReference() -> Bool {
+    state.withLock { state -> Bool in
       state.references = max(0, state.references - 1)
-      return state.references == 0
+      guard state.references == 0 else { return false }
+      state.closed = true
+      return true
     }
-    if last { close() }
+  }
+
+  /// Counts one more user, unless the link is closed (or closing) or failed. Checked and counted
+  /// under one lock.
+  func retainIfUsable() -> Bool {
+    state.withLock { state -> Bool in
+      guard !state.closed, !state.failed else { return false }
+      state.references += 1
+      return true
+    }
   }
 
   /// Returns a token for `unsubscribe`.
@@ -161,15 +192,21 @@ public final class RexSessionLink: @unchecked Sendable {
       let attach = try await control.call("session.attach", .object(["session_id": .string(sessionID)]))
       guard let viewJSON = attach["view"] else { throw RexError.protocolViolation("session.attach without a view") }
       let view = RexSessionView(json: viewJSON)
-      state.withLock { state in
+      // Closed while attaching (its last user let go): the control is not installed, as in the
+      // reconnect's install.
+      let installed = state.withLock { state -> Bool in
+        guard !state.closed else { return false }
         state.control = control
+        state.controlGeneration += 1
         state.reconnectToken = welcome?.reconnectToken
         state.sessionID = sessionID
         state.view = view
         state.maxMessageBytes = welcome?.maxMessageBytes ?? 65536
         state.apiRevision = welcome?.apiRevision ?? 0
         state.clientID = welcome?.clientID
+        return true
       }
+      guard installed else { throw RexError.connectionClosed(Self.closedWhileAttaching) }
       startEvents(control)
       return view
     } catch {
@@ -198,8 +235,9 @@ public final class RexSessionLink: @unchecked Sendable {
         state.closed = true
         state.handlers.removeAll()
         state.control = nil
+        state.controlGeneration += 1
       }
-      return (state.control, state.connectTask, state.eventTask, onClose.value)
+      return (state.control, state.connectTask, state.eventTask, onClose.withLock { $0 })
     }
     task?.cancel()
     events?.cancel()
@@ -220,6 +258,25 @@ public final class RexSessionLink: @unchecked Sendable {
       throw RexError.notSent("\(method): no control connection")
     }
     return try await control.call(method, payload)
+  }
+}
+
+extension RexSessionLink {
+  /// The control connection a pane's request goes on, with what identifies it, read under one
+  /// lock. A pane compares `generation` again when the answer arrives.
+  struct CurrentControl {
+    let control: RexControlClient
+    let generation: Int
+    let clientID: String?
+  }
+
+  /// The current control connection, or nil while it is down or closed: an answer that arrives
+  /// meanwhile is not taken as current, and a request is left for after the reconnect.
+  var currentControl: CurrentControl? {
+    state.withLock { state in
+      guard !state.down, !state.closed, let control = state.control else { return nil }
+      return CurrentControl(control: control, generation: state.controlGeneration, clientID: state.clientID)
+    }
   }
 }
 

@@ -78,7 +78,7 @@ final class RexByteQueue: @unchecked Sendable {
   }
 }
 
-struct RestoredTerminal: @unchecked Sendable {
+struct RestoredTerminal {
   let handle: GhosttyTerminal
   let consumedBytes: Int
 }

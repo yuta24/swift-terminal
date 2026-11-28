@@ -1,5 +1,6 @@
 import Foundation
 import GhosttyVt
+import Synchronization
 
 public struct RexTarget: Sendable {
   public var sessionID: String?
@@ -33,23 +34,29 @@ public struct RexAttachment: Sendable {
 /// Conforms to `TerminalSessionProtocol` in `RexRemoteSession+Terminal.swift`. The mirror's
 /// `write` hook forwards only encoder output: the server's own terminal already answers queries
 /// (DSR, DA, ...).
-public final class RexRemoteSession: @unchecked Sendable {
-  let socketPath: String
-  private let target: RexTarget
-  let clientName: String
-  let link: RexSessionLink
-  fileprivate let linkReleased = RexLocked(false)
-  fileprivate let subscription = RexLocked<Int?>(nil)
-  let queue = DispatchQueue(label: "swift-terminal.rex.session")
-  // Confined to `queue`.
+///
+/// An actor whose executor is `queue`: its state, the `VTScreen` and the screen's callbacks all
+/// run there. The synchronous `TerminalSessionProtocol` methods and the stream callbacks enter it
+/// with `enqueue`, which keeps their order (FIFO on `queue`); a `Task` per call would not.
+public actor RexRemoteSession {
+  nonisolated let socketPath: String
+  nonisolated private let target: RexTarget
+  nonisolated let clientName: String
+  nonisolated let link: RexSessionLink
+  nonisolated private let linkReleased = Mutex(false)
+  nonisolated private let subscription = Mutex<Int?>(nil)
+  nonisolated let queue = DispatchSerialQueue(label: "swift-terminal.rex.session")
+  /// Set on `queue` only (per session), so the synchronous readers can tell that they already
+  /// run on the actor and must not `queue.sync` into it again.
+  nonisolated let queueKey = DispatchSpecificKey<Bool>()
   var screen: VTScreen?
-  private var filter: RexStreamFilter?
+  var filter: RexStreamFilter?
   var receive: (@Sendable (SessionEvent) -> Void)?
   private var framePending = false
   var closed = false
   var messageCounts = [String: Int]()
   private var childExitCode: Int?
-  let ownership: RexOwnership
+  nonisolated let ownership: RexOwnership
   var maxMessageBytes = 65536
   var forwardingInput = false
   var appColors = [String: String]()
@@ -58,14 +65,30 @@ public final class RexRemoteSession: @unchecked Sendable {
   var sentSize: RexGridSize?
   var resizeScheduled = false
   var writes = RexWriteQueue()
-  /// Bumped on every new connection, so late answers from an old one are ignored.
-  var connectionGeneration = 0
+  /// `own_block` was asked for and no answer was taken yet (none sent, or one lost with its
+  /// control connection): the reconnect asks again.
+  var claimPending = false
+  /// An `own_block` is out (at most one per pane).
+  var claimRunning = false
+  /// Asked to claim while one was out: the running claim sends once more unless answered.
+  var claimAgain = false
+  /// `connect` (or `start`) ran: a pane connects once.
+  var connectStarted = false
   var connectTask: Task<Void, Never>?
-  var pump: Task<Void, Never>?
-  /// Bumped each time a data stream is installed or given up, so callbacks from an older stream
-  /// are ignored. Confined to `queue`.
-  var streamGeneration = 0
-  /// Starting the stream over (new ticket, fresh snapshot). Confined to `queue`.
+  /// Every data stream attempt not closed yet, by `RexStreamAttempt.id`: the live one and one
+  /// being opened. `finishClose` closes them all.
+  var attempts = [Int: RexStreamAttempt]()
+  var lastAttemptID = 0
+  /// The installed (live) attempt. Stream callbacks carry their attempt's ID and count only
+  /// while it is this one.
+  var currentAttempt: Int?
+  /// Tests only: runs when opening a stream passed its last check, just before it returns (to
+  /// cancel at the latest moment).
+  var openedForTesting: (@Sendable () -> Void)?
+  /// Tests only: starts the claim a reconnect reserved, in place of a new `Task` (to start it
+  /// late). It must call `run` once.
+  var claimTaskForTesting: (@Sendable (_ run: @escaping @Sendable () async -> Void) -> Void)?
+  /// Starting the stream over (new ticket, fresh snapshot).
   var restartTask: Task<Void, Never>?
   /// Restarts in a row without a stream that lasted; picks the first backoff.
   var restartCount = 0
@@ -73,7 +96,6 @@ public final class RexRemoteSession: @unchecked Sendable {
   var statusText: String?
   /// Set for a block that cannot be shown: the placeholder's detail line (flavor), redrawn on resize.
   var placeholderDetail: String?
-  fileprivate let dataSocketBox = RexLocked<RexWebSocket?>(nil)
 
   var sessionID = ""
   var blockID = ""
@@ -96,17 +118,45 @@ public final class RexRemoteSession: @unchecked Sendable {
       )
       self.link.retain()
     }
+    queue.setSpecific(key: queueKey, value: true)
   }
 
+  nonisolated public var unownedExecutor: UnownedSerialExecutor {
+    queue.asUnownedSerialExecutor()
+  }
+
+  /// Attempts need no closing here: a running pump or `openStream` holds the session.
   deinit {
-    pump?.cancel()
     releaseLink()
   }
 
+  /// Connects this pane: its block, data stream and snapshot. Once per pane; a second call
+  /// throws `RexError.protocolViolation` and changes nothing. On failure the pane is closed.
   public func connect(receive: @escaping @Sendable (SessionEvent) -> Void = { _ in }) async throws -> RexAttachment {
-    queue.sync { self.receive = receive }
+    try beginConnect(receive: receive)
+    do {
+      return try await attach()
+    } catch {
+      finishClose()
+      throw error
+    }
+  }
+
+  static let connectedTwice = "Rex pane connects once"
+
+  /// The once-per-pane part of `connect` and `start`.
+  func beginConnect(receive: @escaping @Sendable (SessionEvent) -> Void) throws {
+    guard !connectStarted else { throw RexError.protocolViolation(Self.connectedTwice) }
+    try ensureStillOpen()
+    connectStarted = true
+    self.receive = receive
+  }
+
+  /// `connect`'s work, without closing on failure (the caller does).
+  func attach() async throws -> RexAttachment {
     do {
       let attached = try await link.connect()
+      try ensureStillOpen()
       let view = link.view ?? attached
       if target.exactBlock, let other = view.nonTerminalBlock(id: target.blockID) {
         throw RexError.notTerminal(blockID: other.blockID, flavor: other.flavor ?? other.creatorName)
@@ -128,42 +178,45 @@ public final class RexRemoteSession: @unchecked Sendable {
         rows: opened.screen.rowCount,
         apiRevision: link.apiRevision
       )
-      queue.sync { self.install(opened) }
-      subscription.value = link.subscribe { [weak self] event in
-        guard let self else { return }
-        queue.async { self.handleLink(event) }
+      install(opened)
+      let token = link.subscribe { [weak self] event in
+        self?.enqueue { $0.handleLink(event) }
       }
+      subscription.withLock { $0 = token }
       return attachment
-    } catch {
-      close()
-      throw error
     }
   }
 
-  public func currentFrame() -> TerminalFrame? {
-    queue.sync { screen?.frame() }
+  nonisolated public func currentFrame() -> TerminalFrame? {
+    readSynchronously { $0.screen?.frame() }
   }
 
   /// Counts of `rex1` message types seen so far, plus `child_exited` status, for diagnostics.
-  public func diagnostics() -> [String: Int] {
-    queue.sync {
-      var counts = messageCounts
-      if let childExitCode { counts["exit_code"] = childExitCode }
-      counts.merge(link.diagnostics()) { pane, _ in pane }
-      if writes.droppedBytes > 0 { counts["dropped_input_bytes"] = writes.droppedBytes }
+  nonisolated public func diagnostics() -> [String: Int] {
+    readSynchronously { session in
+      var counts = session.messageCounts
+      if let childExitCode = session.childExitCode { counts["exit_code"] = childExitCode }
+      counts.merge(session.link.diagnostics()) { pane, _ in pane }
+      if session.writes.droppedBytes > 0 { counts["dropped_input_bytes"] = session.writes.droppedBytes }
       return counts
     }
   }
 
-  public func waitForFrame(timeout: TimeInterval,
-                           where predicate: @Sendable (TerminalFrame) -> Bool) async -> TerminalFrame? {
+  /// Polls off the actor: `predicate` is the caller's code and may call `currentFrame()` or
+  /// `diagnostics()`; only taking the frame runs on the actor.
+  nonisolated public func waitForFrame(timeout: TimeInterval,
+                                       where predicate: @Sendable (TerminalFrame) -> Bool) async -> TerminalFrame? {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
-      if let frame = currentFrame(), predicate(frame) { return frame }
+      if let frame = await screenFrame(), predicate(frame) { return frame }
       try? await Task.sleep(for: .milliseconds(50))
     }
-    if let frame = currentFrame(), predicate(frame) { return frame }
+    if let frame = await screenFrame(), predicate(frame) { return frame }
     return nil
+  }
+
+  private func screenFrame() -> TerminalFrame? {
+    screen?.frame()
   }
 
   /// `client.key`: Lua bindings get the first chance; returns whether one took the key.
@@ -197,29 +250,41 @@ public final class RexRemoteSession: @unchecked Sendable {
 
   /// Drops both connections without close frames, as a network failure would; the session
   /// reconnects (control token, data RESUME). For tests and diagnostics.
-  public func simulateConnectionDrop() {
-    dataSocket?.drop()
-    link.dropControl()
+  nonisolated public func simulateConnectionDrop() {
+    enqueue { session in
+      session.liveSocket?.drop()
+      session.link.dropControl()
+    }
   }
 
   /// Drops both connections and forgets the control reconnect token, as if the client had been
   /// away longer than the server keeps it: the link comes back as a new client and every pane
   /// starts its stream over with a new ticket and a fresh snapshot. For tests and diagnostics.
-  public func simulateClientExpiry() {
+  nonisolated public func simulateClientExpiry() {
     link.forgetReconnectToken()
-    dataSocket?.drop()
-    link.dropControl()
+    simulateConnectionDrop()
   }
 
   /// The newest `session.view` seen by the shared link.
-  public func currentView() -> RexSessionView? {
+  nonisolated public func currentView() -> RexSessionView? {
     link.view
   }
 
-  public func close() {
+  /// Closes the pane on the actor, after everything already queued.
+  nonisolated public func close() {
+    enqueue { $0.finishClose() }
+  }
+
+  /// Closes the pane: every data stream attempt (socket, pump, snapshot wait), the restart, and
+  /// this pane's claim and count on the link. Once; later calls do nothing.
+  func finishClose() {
+    guard !closed else { return }
+    closed = true
     connectTask?.cancel()
-    pump?.cancel()
-    dataSocket?.close()
+    restartTask?.cancel()
+    restartTask = nil
+    closeAllAttempts()
+    screen = nil
     // Leave the session and block running; only give up the claim and this pane's count on the link.
     let release = releasePayload()
     let link = link
@@ -227,129 +292,34 @@ public final class RexRemoteSession: @unchecked Sendable {
       if let release { _ = try? await link.call("session.disown_block", release) }
       self?.releaseLink()
     }
-    queue.async {
-      self.closed = true
-      self.screen = nil
-      self.restartTask?.cancel()
-      self.restartTask = nil
-    }
   }
 }
 
 extension RexRemoteSession {
   /// The session's current control connection (replaced on reconnect).
-  var control: RexControlClient? {
+  nonisolated var control: RexControlClient? {
     link.control
   }
 
-  var controlDown: Bool {
+  nonisolated var controlDown: Bool {
     link.isDown
   }
 
-  /// Replaced on data RESUME.
-  var dataSocket: RexWebSocket? {
-    get { dataSocketBox.value }
-    set { dataSocketBox.value = newValue }
-  }
-
   /// Gives back this pane's count on the link, once.
-  private func releaseLink() {
+  nonisolated private func releaseLink() {
     let first = linkReleased.withLock { released -> Bool in
       defer { released = true }
       return !released
     }
     if first {
-      if let token = subscription.value { link.unsubscribe(token) }
+      if let token = subscription.withLock({ $0 }) { link.unsubscribe(token) }
       link.release()
     }
   }
 
-  /// A data stream opened with a new ticket, its snapshot restored, not yet live.
-  struct OpenedStream: @unchecked Sendable {
-    let screen: VTScreen
-    let nonce: UInt64
-    let bytes: RexByteQueue
-    let consumedBytes: Int
-    let pump: Task<Void, Never>
-  }
+  // MARK: - Stream handling
 
-  /// `data.connect` for this pane's block, HELLO, WELCOME, and the snapshot.
-  func openStream() async throws -> OpenedStream {
-    // The ticket is a one-time credential: it is never logged or stored.
-    let ticket = try await link.call("data.connect", .object([
-      "session_id": .string(sessionID),
-      "block_id": .string(blockID),
-      "data_ref_id": .string("terminal"),
-      "subprotocol": .string(RexAPI.dataSubprotocol)
-    ]))
-    guard let ticketText = ticket["ticket"]?.string else { throw RexError.protocolViolation("no data ticket") }
-    let hello = try RexDataHandshake.hello(ticket: ticketText)
-
-    let data = RexWebSocket(socketPath: socketPath, resource: "/api/data", subprotocol: RexAPI.dataSubprotocol)
-    dataSocket = data
-    let bytes = RexByteQueue()
-    let handshake = RexOneShot<RexDataHandshake.Welcome>()
-    var pump: Task<Void, Never>?
-    do {
-      try await data.connect()
-      data.sendBinary(hello)
-      pump = Task { [weak self] in
-        await self?.runDataStream(first: data, bytes: bytes, handshake: handshake)
-      }
-      let welcome = try await handshake.value(timeout: 5)
-      let restored = try await Self.restore(from: bytes)
-      let screen = try VTScreen(adopting: restored.handle)
-      guard let pump else { throw RexError.connectionClosed("data stream") }
-      return OpenedStream(screen: screen, nonce: welcome.nonce, bytes: bytes,
-                          consumedBytes: restored.consumedBytes, pump: pump)
-    } catch {
-      pump?.cancel()
-      data.close()
-      throw error
-    }
-  }
-
-  /// Makes `opened` the pane's screen and stream. On `queue`.
-  func install(_ opened: OpenedStream) {
-    let screen = opened.screen
-    screen.receive = { [weak self] event in self?.receive?(event) }
-    screen.write = { [weak self] data in self?.forward(data) }
-    if let size = requestedSize {
-      screen.resize(columns: screen.columns, rows: screen.rowCount,
-                    cellWidth: size.cellWidth, cellHeight: size.cellHeight)
-    }
-    if !appColors.isEmpty { screen.configureColors(mergedColors()) }
-    self.screen = screen
-    filter = RexStreamFilter(nonce: opened.nonce)
-    maxMessageBytes = link.maxMessageBytes
-    connectionGeneration += 1
-    streamGeneration += 1
-    pump = opened.pump
-    let generation = streamGeneration
-    opened.bytes.goLive(consumed: opened.consumedBytes, onData: { [weak self] chunk in
-      guard let self else { return }
-      queue.async {
-        guard generation == self.streamGeneration else { return }
-        self.ingest(chunk)
-      }
-    }, onClose: { [weak self] error in
-      guard let self else { return }
-      queue.async { self.connectionEnded(error, generation: generation) }
-    })
-    schedulePublish()
-  }
-
-  private static func restore(from bytes: RexByteQueue) async throws -> RestoredTerminal {
-    try await withCheckedThrowingContinuation { continuation in
-      DispatchQueue.global(qos: .userInitiated).async {
-        continuation.resume(with: Result { try RexSnapshot.restore(from: bytes) })
-      }
-    }
-  }
-
-  // MARK: - Queue-confined stream handling
-
-  private func ingest(_ data: Data) {
+  func ingest(_ data: Data) {
     guard !closed, let screen, let output = filter?.consume(data) else { return }
     if !output.passthrough.isEmpty { screen.feed(output.passthrough) }
     for message in output.messages {
@@ -396,18 +366,20 @@ extension RexRemoteSession {
   func schedulePublish() {
     guard !framePending else { return }
     framePending = true
-    queue.asyncAfter(deadline: .now() + .milliseconds(8)) {
-      self.framePending = false
-      guard !self.closed, let screen = self.screen else { return }
+    enqueue(after: .milliseconds(8)) { session in
+      session.framePending = false
+      guard !session.closed, let screen = session.screen else { return }
       screen.updateSearch()
-      self.receive?(.frame(screen.frame()))
+      session.receive?(.frame(screen.frame()))
     }
   }
 
   /// The stream ended and could not be resumed: start over with a new ticket when that can help.
-  private func connectionEnded(_ error: Error?, generation: Int) {
-    guard !closed, generation == streamGeneration else { return }
+  func connectionEnded(_ error: Error?, attempt: Int) {
+    guard !closed, attempt == currentAttempt else { return }
     guard RexDataStreamState.canRestart(after: error), link.isUsable, link.view?.block(blockID) != nil else {
+      // Not resumed or restarted: the attempt is done.
+      endAttempt(attempt)
       receive?(.error(error.map { "\($0)" } ?? "Rex data connection closed"))
       return
     }
