@@ -27,7 +27,8 @@ extension RexRemoteSession: TerminalSessionProtocol {
   /// Connects in the background (once per pane, like `connect`); a failure shows in the pane.
   nonisolated public func start(receive: @escaping @Sendable (SessionEvent) -> Void,
                                 clipboard: SessionClipboard) throws {
-    self.clipboard.configure(clipboard)
+    // Never waits: a second start is refused on the actor, and only the first one's clipboard
+    // handler is installed (before the stream opens, so before any request can come).
     enqueue { session in
       do {
         try session.beginConnect(receive: receive)
@@ -35,6 +36,7 @@ extension RexRemoteSession: TerminalSessionProtocol {
         if !session.closed { receive(.error("Rex: \(error)")) }
         return
       }
+      session.clipboard.configure(clipboard)
       session.connectTask = Task { await session.runStart() }
     }
   }
