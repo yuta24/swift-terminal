@@ -46,6 +46,8 @@ extension RexRemoteSession {
       for await event in events {
         self?.handle(event)
       }
+      // The stream ends when the connection does.
+      await self?.controlLost(control)
     }
   }
 

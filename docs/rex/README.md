@@ -55,7 +55,7 @@ What did change:
 - Hello `client.name` and `client.version` are truncated to 256 bytes. The PoC's values are short.
 - Oversized events: at revision 24 the server sends `event_dropped` with the same `seq` and keeps
   the connection open. **A connection at a revision without `event_dropped` (including this PoC's 12)
-  gets nothing in its place**, so `seq` can skip. The PoC does not yet track event `seq` strictly.
+  gets nothing in its place**, so `seq` can skip. The client now sends 24 and also treats a gap as a resync.
 - New events that an unattached connection can also receive: `client_prompt_requested` and
   `client_prompt_ended` (Lua `rex.ui` prompts). Answer with `client.reply`. The PoC ignores unknown
   events and does not show prompts.
@@ -68,50 +68,77 @@ What did change:
   `com.superlogical.terminal.ports`, `com.superlogical.terminal.program_resume_records`. Several of
   these join the ordered-request line with `client.key`.
 
-## What the proof of concept does
+## What the client does (API revision 24, minimum 12)
 
-1. Control WebSocket `/api/control` (`rex.control.v1`) over the Unix socket: `hello` / `welcome`, then
-   `session.list`, `session.attach`, `data.connect`.
+1. Control WebSocket `/api/control` (`rex.control.v1`) over the Unix socket. Hello sends
+   `api_revision: 24, api_min_revision: 12`, so an older server negotiates down (a client pinned to
+   12 is covered by the live test). Then `session.list`, `session.attach`, `data.connect`.
 2. Data WebSocket `/api/data` (`rex.data.terminal.v1`): binary HELLO (ticket) -> WELCOME (nonce).
 3. The stream is a Ghostty snapshot, then raw PTY bytes. The snapshot goes through
    `ghostty_snapshot_decoder_new/ready/next` on a blocking reader (`RexByteQueue`); the decoder's
    `SOURCE_OFFSET` says where the live bytes start.
-4. Live bytes pass through `RexStreamFilter`, which extracts rex1 APC messages (`ESC _ rex1;<nonce>;<json>` plus ST)
-   (`resize`, `theme`, `child_exited`), drops look-alikes with another nonce, and forwards every other
-   escape sequence (Kitty graphics APCs included) to the terminal.
-5. Typing uses `client.key` (Lua bindings get the first chance); characters without a US-layout key
-   go through `com.superlogical.terminal.write`.
+4. Live bytes pass through `RexStreamFilter`, which extracts rex1 APC messages (`resize`, `theme`,
+   `child_exited`), drops look-alikes with another nonce, and forwards every other escape sequence.
+5. Events (`RexControlEvent`): `session_event` is unwrapped; `RexEventSequencer` reports `seq` gaps;
+   `event_dropped`, a gap, or a newer `session_view_changed` revision triggers `session.view`
+   (`RexSessionView`, including `tiled_zoomed_block_id` with a fallback for older revisions).
+   `client_prompt_requested` is answered `not_supported` until there is UI; `block_closed` and
+   `session_destroyed` are reported.
+6. `RexRemoteSession` conforms to `TerminalSessionProtocol`. The local `VTScreen` mirrors the server's
+   terminal. Scrollback, selection, copy, and search run locally. Keys, paste (bracketed when the
+   program asks), mouse, and focus are encoded by the mirror, which has the same modes, and sent
+   with `com.superlogical.terminal.write`. The mirror's replies to queries (DSR, DA) are dropped,
+   because the server's terminal answers them. Writes are ordered with one in flight. They are
+   chunked under `limits.max_message_bytes`, with JSON escaping counted and no scalar split. The
+   write method takes a string, so bytes that are not valid UTF-8 (legacy X10 mouse past column
+   95) are dropped and counted.
+7. Ownership (`RexOwnership`): `observe` (default: never claims, never sends a size), `request`, or
+   `take` via `session.own_block`. As owner, the session sends `com.superlogical.terminal.resize`.
+   The grid always follows rex1 `resize`, while this view's cell size is kept for pixel math.
+   `close()` disowns the block and leaves the Rex session running.
+8. Reconnect. The control connection uses the newest `reconnect_token`. A failed attempt keeps the
+   previous one. If `resumed` is false, the session attaches again and claims again. Then
+   `session.view` is re-read. The data connection uses RESUME with the exact count of stream bytes
+   handed on (`RexDataStreamState`, fixture-tested). WELCOMEs are not counted, the count carries
+   across connections, and the latest token is used. A write whose answer was lost with the
+   connection is abandoned, never resent. A write that was certainly not sent (`notSent`) is
+   queued again. Attempts back off 0.5, 1, 2, 4, 8, 8, and 8 s, inside the server's 60 s hold.
 
 The WebSocket client is hand-written (`WebSocketFraming.swift`, `RexWebSocket.swift`) because
 URLSession has no Unix sockets and Network.framework's WebSocket protocol cannot set a request path on
 a Unix endpoint.
 
-The restored `VTScreen` deliberately has no PTY `write` hook: the server's terminal already answers
-queries (DSR, DA), so a client reply would be a duplicate.
+## In the app
+
+File > Open Rex Session… (Shift-Cmd-O) lists `session.list` in a small alert and opens the chosen
+session's focused terminal block in a new tab with ownership `request`. Rex tabs are stored in the
+session snapshot (`TerminalSession.remote`), so with "restore session" on they re-attach at launch.
+Splitting a Rex tab adds local panes.
 
 ## Trying it
 
 ```sh
 xcrun swift run RexProbe --list                  # sessions on the local server
-xcrun swift run RexProbe --session <label|id>    # attach read-only, print the screen
-xcrun swift run RexProbe --type-test             # throwaway session: type, verify echo, destroy it
-REX_INTEGRATION=1 ./scripts/test.sh RexLiveServerTests   # opt-in read-only live test
+xcrun swift run RexProbe --session <label|id>    # attach read-only (observe), print the screen
+xcrun swift run RexProbe --type-test             # throwaway session, destroyed at the end:
+                                                 # client.key typing; then as owner (take): resize,
+                                                 # send, paste, 300000-byte chunked write, search,
+                                                 # and a drop of both connections (resume, no double write)
+REX_INTEGRATION=1 ./scripts/test.sh RexLiveServerTests   # opt-in read-only live tests
 ```
 
-Attaching registers swift-terminal as a client of the session (Rex shows it in `client.list`). The
-probe never prints reconnect tokens or data tickets.
+Attaching registers swift-terminal as a client of the session (Rex shows it in `client.list`). Nothing
+logs reconnect tokens or data tickets.
 
 ## Not done yet
 
-- `RexRemoteSession` does not conform to `TerminalSessionProtocol` (resize, scroll, selection, search,
-  mouse, focus, paste are not wired).
-- No RESUME after a dropped data connection (the byte count is the only missing piece), no control
-  reconnect with `reconnect_token`.
-- No `session.own_block`, so the pane follows whatever size its owner sets.
-- Layout (`session.view` windows/splits, including `tiled_zoomed_block_id`), session list UI, and
-  `session_view_changed` / `event_dropped` handling.
-- Prompts (`client_prompt_requested` / `client.reply`).
+- After a control reconnect that comes back as a new client (more than 60 s away), the old data
+  stream ends. Restarting it needs a new ticket and a new snapshot in a fresh mirror. For now the
+  pane reports the error.
+- Close codes 1013 (`data reconnect required`) and REJECT on RESUME are not restarted either; they
+  are reported.
+- Layout: one block per tab. The session's windows and splits (`RexSessionView`) are modelled but
+  not drawn.
+- Prompts are declined (`not_supported`); there is no UI for them.
+- Selection autoscroll ticks (the local session's 16 ms timer) are not driven for Rex panes.
 - Remote transports: `--extra-listen` HTTP, SSH, Tailscale (needs Yu's decision on enabling a listener).
-- The PoC is still pinned to API revision 12. Bumping to 24 is optional while translation works, but
-  it is the way to receive `event_dropped` instead of a silent `seq` gap, plus the new methods and
-  prompt events. Re-check if a later server drops revision 12.

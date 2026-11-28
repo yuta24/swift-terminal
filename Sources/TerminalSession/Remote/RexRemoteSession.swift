@@ -30,9 +30,9 @@ public struct RexAttachment: Sendable {
 /// keep `view` current in `RexRemoteSession+Events.swift`. The mirror's `write` hook forwards only
 /// encoder output: the server's own terminal already answers queries (DSR, DA, ...).
 public final class RexRemoteSession: @unchecked Sendable {
-  private let socketPath: String
+  let socketPath: String
   private let target: RexTarget
-  private let clientName: String
+  let clientName: String
   let queue = DispatchQueue(label: "swift-terminal.rex.session")
   // Confined to `queue`.
   var screen: VTScreen?
@@ -57,9 +57,26 @@ public final class RexRemoteSession: @unchecked Sendable {
   var connectionGeneration = 0
   var connectTask: Task<Void, Never>?
   // Written once during `connect`.
-  var control: RexControlClient?
-  private var dataSocket: RexWebSocket?
-  private var pump: Task<Void, Never>?
+  private let controlBox = RexLocked<RexControlClient?>(nil)
+  private let dataSocketBox = RexLocked<RexWebSocket?>(nil)
+  var pump: Task<Void, Never>?
+  /// Newest control reconnect token (queue-confined). A credential: never log it.
+  var reconnectToken: String?
+  /// The control connection dropped and a reconnect is running (queue-confined).
+  var controlDown = false
+
+  /// Replaced on reconnect.
+  var control: RexControlClient? {
+    get { controlBox.value }
+    set { controlBox.value = newValue }
+  }
+
+  /// Replaced on data RESUME.
+  var dataSocket: RexWebSocket? {
+    get { dataSocketBox.value }
+    set { dataSocketBox.value = newValue }
+  }
+
   var eventTask: Task<Void, Never>?
   var sessionID = ""
   var blockID = ""
@@ -84,6 +101,8 @@ public final class RexRemoteSession: @unchecked Sendable {
     info.name = clientName
     let control = try await RexControlClient.connect(socketPath: socketPath, client: info)
     self.control = control
+    let token = await control.welcome?.reconnectToken
+    queue.sync { reconnectToken = token }
     do {
       let sessionID = try await resolveSession(control)
       let attach = try await control.call("session.attach", .object(["session_id": .string(sessionID)]))
@@ -112,27 +131,8 @@ public final class RexRemoteSession: @unchecked Sendable {
 
       let bytes = RexByteQueue()
       let handshake = RexOneShot<RexDataHandshake.Welcome>()
-      pump = Task {
-        var first = true
-        do {
-          for try await message in data.messages {
-            guard case let .binary(chunk) = message else { continue }
-            if first {
-              first = false
-              switch try RexDataHandshake.parseReply(chunk) {
-              case let .welcome(welcome): await handshake.resolve(.success(welcome))
-              case let .reject(reason): await handshake.resolve(.failure(RexError.dataRejected(reason: reason)))
-              }
-            } else {
-              bytes.append(chunk)
-            }
-          }
-          await handshake.resolve(.failure(RexError.connectionClosed("data connection closed")))
-          bytes.close(nil)
-        } catch {
-          await handshake.resolve(.failure(error))
-          bytes.close(error)
-        }
+      pump = Task { [weak self] in
+        await self?.runDataStream(first: data, bytes: bytes, handshake: handshake)
       }
       let welcome = try await handshake.value(timeout: 5)
 
@@ -230,6 +230,13 @@ public final class RexRemoteSession: @unchecked Sendable {
         ]))
       }
     }
+  }
+
+  /// Drops both connections without close frames, as a network failure would; the session
+  /// reconnects (control token, data RESUME). For tests and diagnostics.
+  public func simulateConnectionDrop() {
+    dataSocket?.drop()
+    control?.dropConnection()
   }
 
   public func close() {

@@ -56,6 +56,7 @@ struct RexWriteQueue {
   private(set) var pending = Data()
   /// Input bytes of the write the server has not answered yet.
   private(set) var inFlight: Int?
+  private var inFlightData = Data()
   private(set) var droppedBytes = 0
 
   mutating func enqueue(_ data: Data) {
@@ -70,6 +71,7 @@ struct RexWriteQueue {
       droppedBytes += chunk.dropped
       guard !chunk.text.isEmpty else { continue }
       inFlight = chunk.consumed
+      inFlightData = Data(chunk.text.utf8)
       return chunk.text
     }
     return nil
@@ -78,6 +80,14 @@ struct RexWriteQueue {
   /// The server answered the write in flight (success or error).
   mutating func completed() {
     inFlight = nil
+    inFlightData = Data()
+  }
+
+  /// The write was certainly not sent (no connection): put it back in front, in order.
+  mutating func retryInFlight() {
+    guard inFlight != nil else { return }
+    pending = inFlightData + pending
+    completed()
   }
 
   /// The connection dropped before the answer: the write may or may not have reached the
@@ -85,7 +95,7 @@ struct RexWriteQueue {
   /// Returns the abandoned byte count.
   @discardableResult
   mutating func abandonInFlight() -> Int {
-    defer { inFlight = nil }
+    defer { completed() }
     return inFlight ?? 0
   }
 }

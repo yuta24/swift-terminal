@@ -154,7 +154,7 @@ extension RexRemoteSession {
   }
 
   func pumpWrites() {
-    guard !closed, let control, !sessionID.isEmpty,
+    guard !closed, !controlDown, let control, !sessionID.isEmpty,
           let text = writes.next(maxMessageBytes: maxMessageBytes) else { return }
     let payload = JSONValue.object([
       "session_id": .string(sessionID),
@@ -179,8 +179,15 @@ extension RexRemoteSession {
     // A write from an older connection was already abandoned on reconnect.
     guard generation == connectionGeneration else { return }
     if let failure {
+      if case RexError.notSent = failure {
+        // Never left this machine: send it after the reconnect.
+        writes.retryInFlight()
+        return
+      }
       if case RexError.connectionClosed = failure {
+        // Lost with the connection: it may have reached the terminal, so it is not resent.
         writes.abandonInFlight()
+        messageCounts["abandoned_write", default: 0] += 1
         return
       }
       receive?(.error("Rex write: \(failure)"))

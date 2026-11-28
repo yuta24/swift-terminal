@@ -61,4 +61,14 @@ struct RexWriteQueueTests {
     #expect(queue.abandonInFlight() == 3)
     #expect(queue.next(maxMessageBytes: 1 << 20) == "pwd\r")
   }
+
+  @Test func unsentWriteGoesBackInOrder() {
+    var queue = RexWriteQueue()
+    queue.enqueue(Data("echo a\r".utf8))
+    #expect(queue.next(maxMessageBytes: 1 << 20) == "echo a\r")
+    queue.enqueue(Data("echo b\r".utf8))
+    queue.retryInFlight()
+    #expect(queue.inFlight == nil)
+    #expect(queue.next(maxMessageBytes: 1 << 20) == "echo a\recho b\r")
+  }
 }

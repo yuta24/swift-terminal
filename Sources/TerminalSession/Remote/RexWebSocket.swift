@@ -65,6 +65,12 @@ public final class RexWebSocket: @unchecked Sendable {
     queue.async { self.write(.binary, data) }
   }
 
+  /// Drops the connection without a close frame, as a network failure would. The server keeps
+  /// the client (and data stream) for a resume. Used by reconnect tests.
+  public func drop() {
+    queue.async { self.finish(RexError.connectionClosed("connection dropped")) }
+  }
+
   public func close(code: UInt16 = 1000) {
     queue.async {
       guard !self.finished else { return }
@@ -148,7 +154,7 @@ public final class RexWebSocket: @unchecked Sendable {
       if code == nil || code == 1000 {
         finish(nil)
       } else {
-        finish(RexError.connectionClosed("code \(code ?? 0) \(reason)"))
+        finish(RexError.closed(code: code ?? 0, reason: reason))
       }
     default:
       continuation.yield(message)

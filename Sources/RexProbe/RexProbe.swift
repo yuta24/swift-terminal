@@ -137,9 +137,35 @@ struct RexProbe {
     try await Task.sleep(for: .milliseconds(300))
     let found = log.searchTotal ?? 0
     print(found > 0 ? "ok: search (\(found) matches)" : "TERMINAL TEST FAILED: search")
-    print("stream messages: \(session.diagnostics())")
     if found == 0 { throw RexError.protocolViolation("terminal test: search") }
+    session.search(nil)
+    try await reconnectTest(session, expect: expect, line: line)
+    print("stream messages: \(session.diagnostics())")
     print("TERMINAL TEST PASSED")
+  }
+
+  /// Drops both connections without close frames: the control client must resume with its
+  /// token, the data stream with RESUME, and a write sent during the drop must not run twice.
+  static func reconnectTest(
+    _ session: RexRemoteSession,
+    expect: (String, TimeInterval, @escaping @Sendable (TerminalFrame) -> Bool) async throws -> Void,
+    line: (String) -> @Sendable (TerminalFrame) -> Bool
+  ) async throws {
+    session.simulateConnectionDrop()
+    session.send(Data("echo during-$((4*4))\r".utf8))
+    try await Task.sleep(for: .seconds(1))
+    session.send(Data("echo after-$((3*3))\r".utf8))
+    try await expect("reconnected: output after the drop", 30, line("after-9"))
+    try await Task.sleep(for: .milliseconds(500))
+    let lines = session.currentFrame()?.plainText.split(separator: "\n") ?? []
+    let during = lines.count(where: { $0.trimmingCharacters(in: .whitespaces) == "during-16" })
+    let counts = session.diagnostics()
+    print("write sent during the drop ran \(during) time(s); resumes: data \(counts["data_resume"] ?? 0), "
+      + "control \(counts["control_resumed"] ?? 0), new client \(counts["control_new_client"] ?? 0)")
+    guard during <= 1, counts["data_resume", default: 0] >= 1, counts["control_resumed", default: 0] >= 1 else {
+      throw RexError.protocolViolation("terminal test: reconnect")
+    }
+    print("ok: reconnect")
   }
 
   static func printScreen(_ session: RexRemoteSession) {

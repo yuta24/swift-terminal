@@ -18,6 +18,10 @@ public enum RexAPI {
 public enum RexError: Error, Sendable, CustomStringConvertible {
   case timeout(String)
   case connectionClosed(String)
+  /// The server closed the WebSocket with this status (other than 1000).
+  case closed(code: UInt16, reason: String)
+  /// The request was never sent: the connection was already gone. Safe to send again.
+  case notSent(String)
   case protocolViolation(String)
   case remote(code: String, status: Int, message: String)
   case dataRejected(reason: UInt8)
@@ -28,6 +32,8 @@ public enum RexError: Error, Sendable, CustomStringConvertible {
     switch self {
     case let .timeout(what): "timeout: \(what)"
     case let .connectionClosed(what): "connection closed: \(what)"
+    case let .closed(code, reason): "closed with status \(code) \(reason)"
+    case let .notSent(what): "not sent: \(what)"
     case let .protocolViolation(what): "protocol violation: \(what)"
     case let .remote(code, status, message): "rex error \(code) (\(status)): \(message)"
     case let .dataRejected(reason): "data handshake rejected (reason 0x\(String(reason, radix: 16)))"
@@ -43,10 +49,12 @@ public struct RexWelcome: Sendable, CustomStringConvertible {
   public var clientID: String
   public var apiRevision: Int
   public var maxMessageBytes: Int
+  /// True if this connection continued the client named by the hello's reconnect token.
+  public var resumed = false
   var reconnectToken: String?
 
   public var description: String {
-    "RexWelcome(client: \(clientID), api: \(apiRevision), maxMessageBytes: \(maxMessageBytes))"
+    "RexWelcome(client: \(clientID), api: \(apiRevision), maxMessageBytes: \(maxMessageBytes), resumed: \(resumed))"
   }
 
   static func parse(_ json: JSONValue) throws -> Self {
@@ -58,6 +66,7 @@ public struct RexWelcome: Sendable, CustomStringConvertible {
       clientID: client?["id"]?.string ?? "",
       apiRevision: json["api_revision"]?.int ?? 0,
       maxMessageBytes: json["limits"]?["max_message_bytes"]?.int ?? 65536,
+      resumed: client?["resumed"]?.bool ?? false,
       reconnectToken: client?["reconnect_token"]?.string
     )
   }

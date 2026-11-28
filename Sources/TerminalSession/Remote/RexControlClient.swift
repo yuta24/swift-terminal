@@ -75,7 +75,7 @@ public actor RexControlClient {
   }
 
   public func call(_ method: String, _ payload: JSONValue? = nil) async throws -> JSONValue {
-    if let closedError { throw closedError }
+    if let closedError { throw RexError.notSent("\(method): \(closedError)") }
     let id = String(nextRequestID)
     nextRequestID += 1
     var request: [String: JSONValue] = [
@@ -91,6 +91,11 @@ public actor RexControlClient {
 
   static func text(_ data: Data) -> String {
     String(bytes: data, encoding: .utf8) ?? ""
+  }
+
+  /// Drops the connection without a close frame (reconnect tests).
+  nonisolated public func dropConnection() {
+    socket.drop()
   }
 
   public func close() {
