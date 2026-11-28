@@ -18,14 +18,14 @@ so Xcode's Swift is used, not a Swiftly or other toolchain `swift` on PATH.
 
 The binary target is **GhosttyVt**, at `vendor/ghostty-vt.xcframework` (gitignored).
 It exposes the stable libghostty-vt C ABI through `ghostty/vt.h`, pinned to
-**vt-1.0.0**, commit `0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec`.
+**vt-1.0.2**, commit `573c4a21e02311ae87844af26b6a7a179f82858e`.
 GhosttyKit and Ghostty's internal `ghostty.h` app/surface API are not used.
 
-The mise pin is **Zig 0.17.1**, which satisfies upstream vt-1.0.0's **0.17.x**
+The mise pin is **Zig 0.17.1**, which satisfies upstream vt-1.0.2's **0.17.x**
 requirement. Source builds use `mise exec -- ./scripts/setup-libghostty.sh`, which
 runs `zig build -Demit-lib-vt=true -Demit-xcframework=true` and needs Xcode's
 Apple SDKs, but not the Metal toolchain. `--prebuilt` remains available: it
-downloads upstream's official 1.0.0 xcframework and verifies its pinned SHA-256.
+downloads upstream's official 1.0.2 xcframework and verifies its pinned SHA-256.
 Do not silently patch upstream's version check or use an unstable commit.
 All Zig commands use `mise exec --`.
 

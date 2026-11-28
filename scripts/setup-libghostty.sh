@@ -2,7 +2,7 @@
 set -euo pipefail
 
 GHOSTTY_REPO="https://github.com/ghostty-org/ghostty.git"
-GHOSTTY_REF="${GHOSTTY_REF:-vt-1.0.0}"
+GHOSTTY_REF="${GHOSTTY_REF:-vt-1.0.2}"
 OPTIMIZE="${OPTIMIZE:-ReleaseFast}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -14,10 +14,10 @@ CLEAN=false
 usage() {
   cat <<HELP
 Usage: $(basename "$0") [--ref REF] [--optimize OPT] [--clean] [--prebuilt]
-Build libghostty-vt (default vt-1.0.0) and regenerate bundled resources.
+Build libghostty-vt (default vt-1.0.2) and regenerate bundled resources.
 All Zig commands run via mise exec --. No Metal toolchain is required.
---prebuilt uses the checksum-pinned official 1.0.0 xcframework instead of compiling it.
-The stable 1.0.0 source requires Zig 0.17.x (pinned in mise.toml).
+--prebuilt uses the checksum-pinned official xcframework (vt-1.0.0 or vt-1.0.2) instead of compiling it.
+The stable 1.0.x sources require Zig 0.17.x (pinned in mise.toml).
 HELP
 }
 while [[ $# -gt 0 ]]; do
@@ -30,11 +30,28 @@ while [[ $# -gt 0 ]]; do
     *) usage >&2; exit 1 ;;
   esac
 done
+# Pinned, verified release artifacts. Add a row per supported release.
+case "$GHOSTTY_REF" in
+  vt-1.0.0)
+    VT_VERSION=1.0.0
+    EXPECTED_REV=0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec
+    XCFRAMEWORK_SHA256=2c32b7409b2b6c2ef6cfd606526de357762ad458bdc27134ad074e86506a8bc2
+    THEMES_SHA256=38bb80d98456677bad9a78a76e83a1e4851e88900aec93af74c6251ca32b78a0
+    LICENSE_COMMIT=27cbbb5 ;;
+  vt-1.0.2)
+    VT_VERSION=1.0.2
+    EXPECTED_REV=573c4a21e02311ae87844af26b6a7a179f82858e
+    XCFRAMEWORK_SHA256=15477209ce86ad1c944f217e925c84acf796ecc51aba7a935aaa1a7769890bd6
+    THEMES_SHA256=b9efec975b065de7db27bd34d7a056f491a3726ce14a4a41c53ccdcf2a9a285d
+    LICENSE_COMMIT=494b809 ;;
+  *)
+    VT_VERSION=""; EXPECTED_REV=""; XCFRAMEWORK_SHA256=""; THEMES_SHA256=""; LICENSE_COMMIT=27cbbb5 ;;
+esac
 for tool in mise git curl unzip tic; do
   command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
 done
-if [[ "$PREBUILT" == true && "$GHOSTTY_REF" != vt-1.0.0 ]]; then
-  echo "--prebuilt only supports the checksum-pinned vt-1.0.0 release" >&2
+if [[ "$PREBUILT" == true && -z "$XCFRAMEWORK_SHA256" ]]; then
+  echo "--prebuilt only supports checksum-pinned releases (vt-1.0.0, vt-1.0.2)" >&2
   exit 1
 fi
 mkdir -p "${PROJECT_ROOT}/.build" "${PROJECT_ROOT}/vendor"
@@ -45,14 +62,14 @@ if [[ -d "${GHOSTTY_SRC}/.git" ]]; then
 else
   git clone --depth 1 --branch "$GHOSTTY_REF" "$GHOSTTY_REPO" "$GHOSTTY_SRC"
 fi
-if [[ "$GHOSTTY_REF" == vt-1.0.0 && "$(git -C "$GHOSTTY_SRC" rev-parse HEAD)" != 0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec ]]; then
-  echo 'Unexpected vt-1.0.0 revision' >&2; exit 1
+if [[ -n "$EXPECTED_REV" && "$(git -C "$GHOSTTY_SRC" rev-parse HEAD)" != "$EXPECTED_REV" ]]; then
+  echo "Unexpected ${GHOSTTY_REF} revision" >&2; exit 1
 fi
 echo "ghostty revision: $(git -C "$GHOSTTY_SRC" rev-parse HEAD)"
 if [[ "$PREBUILT" == true ]]; then
-  archive="${PROJECT_ROOT}/.build/ghostty-vt-1.0.0.xcframework.zip"
-  curl -fL https://release.files.ghostty.org/libghostty-vt/1.0.0/ghostty-vt-1.0.0.xcframework.zip -o "$archive"
-  echo "2c32b7409b2b6c2ef6cfd606526de357762ad458bdc27134ad074e86506a8bc2  $archive" | shasum -a 256 -c -
+  archive="${PROJECT_ROOT}/.build/ghostty-vt-${VT_VERSION}.xcframework.zip"
+  curl -fL "https://release.files.ghostty.org/libghostty-vt/${VT_VERSION}/ghostty-vt-${VT_VERSION}.xcframework.zip" -o "$archive"
+  echo "${XCFRAMEWORK_SHA256}  $archive" | shasum -a 256 -c -
   staged="${PROJECT_ROOT}/.build/vt-prebuilt"
   rm -rf "$staged"
   mkdir -p "$staged"
@@ -89,15 +106,15 @@ cp "${GHOSTTY_SRC}/LICENSE" "${res_dir}/ghostty/LICENSE"
 themes_url=$(sed -n 's/.*\.url = "\(https:.*ghostty-themes.*\)".*/\1/p' "${GHOSTTY_SRC}/build.zig.zon")
 if [[ -n "$themes_url" ]]; then
   curl -fL "$themes_url" -o "${PROJECT_ROOT}/.build/ghostty-themes.tgz"
-  if [[ "$GHOSTTY_REF" == vt-1.0.0 ]]; then
-    echo "38bb80d98456677bad9a78a76e83a1e4851e88900aec93af74c6251ca32b78a0  ${PROJECT_ROOT}/.build/ghostty-themes.tgz" | shasum -a 256 -c -
+  if [[ -n "$THEMES_SHA256" ]]; then
+    echo "${THEMES_SHA256}  ${PROJECT_ROOT}/.build/ghostty-themes.tgz" | shasum -a 256 -c -
   fi
   mkdir -p "${PROJECT_ROOT}/.build/ghostty-themes"
   tar -xzf "${PROJECT_ROOT}/.build/ghostty-themes.tgz" -C "${PROJECT_ROOT}/.build/ghostty-themes"
   themes_dir="${PROJECT_ROOT}/.build/ghostty-themes/ghostty"
   if [[ -d "$themes_dir" ]]; then
     cp -R "$themes_dir" "${res_dir}/ghostty/themes"
-    curl -fL https://raw.githubusercontent.com/mbadolato/iTerm2-Color-Schemes/27cbbb5/LICENSE \
+    curl -fL https://raw.githubusercontent.com/mbadolato/iTerm2-Color-Schemes/${LICENSE_COMMIT}/LICENSE \
       -o "${res_dir}/ghostty/themes/LICENSE"
   fi
 fi

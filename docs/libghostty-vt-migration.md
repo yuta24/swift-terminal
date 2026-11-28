@@ -2,7 +2,7 @@
 
 The former GhosttyKit surface owned the PTY, input processing and renderer through
 Ghostty's internal app API. Terminal now owns these layers and links the stable
-libghostty-vt 1.0.0 ABI through `GhosttyVt`.
+libghostty-vt 1.0.2 ABI (upgraded from 1.0.0, see the end of this file) through `GhosttyVt`.
 
 ## Implementation
 
@@ -87,3 +87,14 @@ See the final task report for the exact final commands and commit list.
   polling is not implemented; panes rely on OSC CWD reports and initial CWD.
 - A daemon is not implemented. The session protocol and immutable frame/event
   values establish the process boundary but do not yet supply IPC or reconnect.
+
+## Upgrade to 1.0.2 (2026-11-28)
+
+- Pinned to `vt-1.0.2`, commit `573c4a21e02311ae87844af26b6a7a179f82858e`.
+  Official xcframework SHA-256 `15477209ce86ad1c944f217e925c84acf796ecc51aba7a935aaa1a7769890bd6` is verified by
+  `scripts/setup-libghostty.sh --prebuilt`. The C ABI is unchanged from 1.0.0.
+- Relevant fixes: restored snapshots keep a pending wrap at any column (format unchanged), resize/scrollback
+  fixes, IL/DL soft-wrap fixes, Kitty placeholder fixes, mouse encoder last-cell tracking, and skin-tone
+  emoji modifiers now make text-default emoji two cells wide (mode 2027).
+- 1.0.2 ships a newer themes package, so the generated resources were regenerated and the themes checksum re-pinned.
+- This is also the Ghostty tree that Rex preview.23 embeds (Ghostty `74d1983f` is an ancestor of `vt-1.0.2`).

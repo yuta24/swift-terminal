@@ -1,7 +1,7 @@
 # swift-terminal
 
 A macOS 26+ terminal app and reusable Swift `Terminal` library, powered by the
-stable **libghostty-vt 1.0.0** C ABI (`GhosttyVt`). The app provides tabs, splits,
+stable **libghostty-vt 1.0.2** C ABI (`GhosttyVt`). The app provides tabs, splits,
 sidebar, search, appearance settings, and per-pane working directories.
 
 ```bash
@@ -18,7 +18,7 @@ No Metal toolchain or system-wide installation is needed.
 
 Source builds require **Zig 0.17.x** (the repo pins **0.17.1** in `mise.toml`)
 and run `zig build -Demit-lib-vt=true -Demit-xcframework=true`. `--prebuilt` can
-still download the official 1.0.0 xcframework and verify its checksum.
+still download the official 1.0.2 xcframework and verify its checksum.
 
 The `TerminalSession` target owns the PTY and VT state using Foundation/Darwin.
 Its value-based protocol can later be implemented by a background daemon.
