@@ -1,4 +1,3 @@
-import GhosttyKit
 import SwiftUI
 import Terminal
 import UserNotifications
@@ -160,6 +159,7 @@ import UserNotifications
         }
         .keyboardShortcut(.downArrow, modifiers: [.command, .option])
       }
+      RexCommands(coordinator: coordinator)
       CommandGroup(replacing: .pasteboard) {
         Button("Copy") {
           NSApp.sendAction(#selector(TerminalView.copy(_:)), to: nil, from: nil)

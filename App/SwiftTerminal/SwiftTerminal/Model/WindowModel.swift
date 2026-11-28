@@ -1,5 +1,4 @@
 import Foundation
-import GhosttyKit
 import Terminal
 
 /// 単一ウィンドウ内のタブ（セッション）群を管理するモデル。
@@ -27,6 +26,10 @@ final class WindowModel: Identifiable {
   private(set) var leafWorkingDirectories: [UUID: String] = [:]
   /// 構造変化のバージョン。セッション・スプリットの追加・削除で増加する。
   private(set) var structuralVersion = 0
+  /// Rex タブごとのズーム中リーフ（サーバーのレイアウトに従う）。
+  private(set) var remoteZoomedLeaves: [UUID: UUID] = [:]
+  /// Rex タブへの操作の送り先。`nil` ならローカルのみ。
+  weak var remoteHandler: (any RemoteTabHandling)?
   private var sessionNumber = 0
 
   /// ウィンドウモデルを作成し、初期セッションを1つ追加する。
@@ -90,10 +93,34 @@ final class WindowModel: Identifiable {
     structuralVersion += 1
   }
 
+  /// Rex セッションを表示するタブを追加し、選択状態にする。`layout` があれば最初からそのペインで開く。
+  @discardableResult
+  func addRemoteSession(_ remote: RemotePaneReference, layout: RexWindowLayout? = nil) -> TerminalSession {
+    let session = TerminalSession(title: "Rex: \(remote.label)", remote: remote)
+    sessions.append(session)
+    selectedSessionID = session.id
+    if let layout { applyRemoteLayout(layout, for: session.id) }
+    structuralVersion += 1
+    return session
+  }
+
+  /// 選択中のタブが Rex タブかどうか。
+  var isSelectedRemote: Bool {
+    sessions.first { $0.id == selectedSessionID }?.remote != nil
+  }
+
+  private func remoteTab(forLeaf leafID: UUID) -> UUID? {
+    guard let tab = sessionID(forLeaf: leafID),
+          sessions.contains(where: { $0.id == tab && $0.remote != nil }) else { return nil }
+    return tab
+  }
+
   /// 指定されたセッションを閉じて除去する。
   /// - Parameter id: 閉じるセッションの ID。
   func closeSession(_ id: UUID) {
     guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+    if sessions[index].remote != nil { remoteHandler?.remoteTabClosed(id) }
+    remoteZoomedLeaves.removeValue(forKey: id)
     let leafIDs = splitTrees[id]?.allLeafIDs ?? [id]
     sessions.remove(at: index)
     bellSessionIDs.remove(id)
@@ -198,6 +225,14 @@ extension WindowModel {
   /// リーフを指定方向に分割する。
   func splitLeaf(_ leafID: UUID, direction: ghostty_action_split_direction_e) {
     guard let sessionID = sessionID(forLeaf: leafID) else { return }
+    if let tab = remoteTab(forLeaf: leafID) {
+      // Rex: the server splits; the new layout comes back with its next view.
+      let vertical = direction == GHOSTTY_SPLIT_DIRECTION_DOWN || direction == GHOSTTY_SPLIT_DIRECTION_UP
+      let after = direction == GHOSTTY_SPLIT_DIRECTION_RIGHT || direction == GHOSTTY_SPLIT_DIRECTION_DOWN
+      remoteHandler?.remoteSplit(tab: tab, leaf: leafID, direction: vertical ? .vertical : .horizontal,
+                                 placeNewAfter: after)
+      return
+    }
 
     let splitDirection: SplitNode.Direction
     let placeNewRight: Bool
@@ -232,6 +267,18 @@ extension WindowModel {
   /// スプリット内のフォーカスを移動する。
   func gotoSplit(from leafID: UUID, direction: ghostty_action_goto_split_e) {
     guard let sessionID = sessionID(forLeaf: leafID) else { return }
+    if let tab = remoteTab(forLeaf: leafID) {
+      let move: RemoteFocusMove = switch direction {
+      case GHOSTTY_GOTO_SPLIT_PREVIOUS: .previous
+      case GHOSTTY_GOTO_SPLIT_LEFT: .left
+      case GHOSTTY_GOTO_SPLIT_RIGHT: .right
+      case GHOSTTY_GOTO_SPLIT_UP: .up
+      case GHOSTTY_GOTO_SPLIT_DOWN: .down
+      default: .next
+      }
+      remoteHandler?.remoteMoveFocus(tab: tab, from: leafID, move: move)
+      return
+    }
     let tree = splitTrees[sessionID] ?? .leaf(id: sessionID)
 
     let targetID: UUID? = switch direction {
@@ -257,6 +304,12 @@ extension WindowModel {
 
   /// スプリット内のリーフを閉じる。最後のリーフならセッションごと閉じる。
   func closeSplitLeaf(_ leafID: UUID) {
+    if let tab = remoteTab(forLeaf: leafID), tab != leafID {
+      // Rex: close the block on the server; the pane (or the tab, with the last one) goes
+      // when the new view arrives.
+      remoteHandler?.remoteClose(tab: tab, leaf: leafID)
+      return
+    }
     guard let sessionID = sessionID(forLeaf: leafID) else {
       closeSession(leafID)
       return
@@ -298,6 +351,47 @@ extension WindowModel {
   /// フォーカス中のリーフを設定する。
   func setFocusedLeaf(_ leafID: UUID, for sessionID: UUID) {
     focusedLeafIDs[sessionID] = leafID
+    if let tab = remoteTab(forLeaf: leafID), tab != leafID { remoteHandler?.remoteFocus(tab: tab, leaf: leafID) }
+  }
+
+  /// フォーカス中の Rex ペインのズームを切り替える（サーバーが状態を持つ）。
+  func toggleRemoteZoom() {
+    guard let tab = selectedSessionID, let remote = remoteTab(forLeaf: tab) else { return }
+    remoteHandler?.remoteToggleZoom(tab: remote, leaf: focusedLeaf(for: tab))
+  }
+
+  /// 選択中の Rex タブで直前に閉じたペインを戻す（サーバーが約 1 分間保持している間だけ）。
+  func undoRemoteClose() {
+    guard let tab = selectedSessionID, let remote = remoteTab(forLeaf: tab) else { return }
+    remoteHandler?.remoteUndoClose(tab: remote)
+  }
+
+  /// Rex タブのディバイダー操作。ローカルのツリーは変えず、比率をサーバーへ送る。
+  func setRemoteRatio(_ ratio: CGFloat, split: SplitNode.Split, for tab: UUID) {
+    remoteHandler?.remoteSetRatio(tab: tab, split: split, ratio: ratio)
+  }
+
+  /// サーバーの `session.view` から作ったレイアウトを反映する。
+  func applyRemoteLayout(_ layout: RexWindowLayout, for tabID: UUID) {
+    guard sessions.contains(where: { $0.id == tabID }) else { return }
+    let old = splitTrees[tabID]
+    var changed = false
+    if old != layout.tree {
+      for gone in (old?.allLeafIDs ?? []) where !layout.tree.contains(gone) {
+        leafWorkingDirectories.removeValue(forKey: gone)
+      }
+      splitTrees[tabID] = layout.tree
+      changed = true
+    }
+    if let focused = layout.focusedLeaf {
+      if focusedLeafIDs[tabID] != focused { focusedLeafIDs[tabID] = focused }
+    } else if let current = focusedLeafIDs[tabID], !layout.tree.contains(current) {
+      focusedLeafIDs[tabID] = layout.leaves.first
+    } else if focusedLeafIDs[tabID] == nil {
+      focusedLeafIDs[tabID] = layout.leaves.first
+    }
+    if remoteZoomedLeaves[tabID] != layout.zoomedLeaf { remoteZoomedLeaves[tabID] = layout.zoomedLeaf }
+    if changed { structuralVersion += 1 }
   }
 
   /// リーフの作業ディレクトリを更新する（OSC 7）。

@@ -1,5 +1,4 @@
 import AppKit
-import GhosttyKit
 
 @MainActor final class SearchController: SearchBarDelegate {
   private weak var terminalView: TerminalView?
@@ -21,19 +20,15 @@ import GhosttyKit
   }
 
   func findNext() {
-    guard let surface, searchBar != nil else { return }
+    guard terminalView?.session != nil, searchBar != nil else { return }
     let action = "navigate_search:next"
-    ghostty_surface_binding_action(
-      surface, action, UInt(action.lengthOfBytes(using: .utf8))
-    )
+    terminalView?.performBindingAction(action)
   }
 
   func findPrevious() {
-    guard let surface, searchBar != nil else { return }
+    guard terminalView?.session != nil, searchBar != nil else { return }
     let action = "navigate_search:previous"
-    ghostty_surface_binding_action(
-      surface, action, UInt(action.lengthOfBytes(using: .utf8))
-    )
+    terminalView?.performBindingAction(action)
   }
 
   func startSearch(needle: String?) {
@@ -45,6 +40,7 @@ import GhosttyKit
       return
     }
     createSearchBar(needle: needle)
+    sendSearchQuery(needle ?? "")
   }
 
   func endSearch() {
@@ -67,10 +63,6 @@ import GhosttyKit
   }
 
   // MARK: - Private
-
-  private var surface: ghostty_surface_t? {
-    terminalView?.surface
-  }
 
   private func closeSearch() {
     guard searchBar != nil else { return }
@@ -103,19 +95,15 @@ import GhosttyKit
   }
 
   private func sendSearchQuery(_ query: String) {
-    guard let surface else { return }
+    guard terminalView?.session != nil else { return }
     let action = "search:\(query)"
-    ghostty_surface_binding_action(
-      surface, action, UInt(action.lengthOfBytes(using: .utf8))
-    )
+    terminalView?.performBindingAction(action)
   }
 
   private func sendEndSearch() {
-    guard let surface else { return }
+    guard terminalView?.session != nil else { return }
     let action = "end_search"
-    ghostty_surface_binding_action(
-      surface, action, UInt(action.lengthOfBytes(using: .utf8))
-    )
+    terminalView?.performBindingAction(action)
   }
 
   // MARK: - SearchBarDelegate

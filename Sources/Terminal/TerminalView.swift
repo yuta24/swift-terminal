@@ -1,106 +1,61 @@
 import AppKit
-import Darwin
-import GhosttyKit
-import QuartzCore
+import CoreText
+import TerminalSession
 
-/// libghostty ベースのターミナルエミュレータビュー。
-///
-/// `CAMetalLayer` をバッキングレイヤーとして使用し、libghostty のサーフェスに
-/// キーボード・マウス・ライフサイクルイベントを転送する。
-/// ターミナル内検索バー機能も内蔵している。
-///
-/// ビューの破棄前に必ず ``teardown()`` を呼び出すこと。
-public class TerminalView: NSView { // swiftlint:disable:this type_body_length
-  /// libghostty のサーフェスハンドル。
-  nonisolated(unsafe) var surface: ghostty_surface_t?
-  /// surface アクセスを保護するロック（render と teardown の競合を防ぐ）。
-  let surfaceLock = NSLock()
-  /// サーフェスが閉じられたときに呼ばれるコールバック。
-  nonisolated(unsafe) public var onClose: (() -> Void)?
-  /// ターミナルのタイトルが変更されたときに呼ばれるコールバック。
-  nonisolated(unsafe) public var onTitleChange: ((String) -> Void)?
-
-  /// ホバー中の URL が変更されたときに呼ばれるコールバック。
-  nonisolated(unsafe) public var onHoverUrlChange: ((String?) -> Void)?
-  /// ターミナルベルが鳴ったときに呼ばれるコールバック。
-  nonisolated(unsafe) public var onBell: (() -> Void)?
-  /// 新しいスプリットが要求されたときのコールバック。
-  nonisolated(unsafe) public var onNewSplit:
-    ((ghostty_action_split_direction_e) -> Void)?
-  /// スプリットフォーカス移動が要求されたときのコールバック。
-  nonisolated(unsafe) public var onGotoSplit:
-    ((ghostty_action_goto_split_e) -> Void)?
-  /// 作業ディレクトリが変更されたときに呼ばれるコールバック（OSC 7）。
-  nonisolated(unsafe) public var onPwdChange: ((String) -> Void)?
-  /// コマンドが完了したときに呼ばれるコールバック（OSC 133）。
-  nonisolated(unsafe) public var onCommandFinished:
-    ((Int16, UInt64) -> Void)?
-  /// デスクトップ通知が要求されたときに呼ばれるコールバック（OSC 9 / OSC 777）。
-  nonisolated(unsafe) public var onDesktopNotification:
-    ((String, String) -> Void)?
-  /// ビューが first responder になったときのコールバック。
-  nonisolated(unsafe) public var onBecomeFirstResponder: (() -> Void)?
-  /// libghostty の設定が変更されたときに呼ばれるコールバック。
-  nonisolated(unsafe) public var onConfigChange: (() -> Void)?
-  /// スクロールバー状態が更新されたときに呼ばれるコールバック (行単位)。
-  nonisolated(unsafe) public var onScrollbarUpdate:
-    ((UInt64, UInt64, UInt64) -> Void)?
-  /// セルサイズが変更されたときに呼ばれるコールバック (バッキングピクセル単位)。
-  nonisolated(unsafe) public var onCellSizeChange: ((UInt32, UInt32) -> Void)?
-  /// 子プロセスが終了し UI 通知が必要なときに呼ばれるコールバック。
-  nonisolated(unsafe) public var onChildExited: ((UInt32, UInt64) -> Void)?
-  /// サーフェス作成時に使用する初期作業ディレクトリ。
+/// An AppKit terminal backed by a UI-independent PTY session and libghostty-vt.
+public class TerminalView: NSView {
+  public var onClose: (() -> Void)?
+  public var onTitleChange: ((String) -> Void)?
+  public var onHoverUrlChange: ((String?) -> Void)?
+  public var onBell: (() -> Void)?
+  public var onNewSplit: ((ghostty_action_split_direction_e) -> Void)?
+  public var onGotoSplit: ((ghostty_action_goto_split_e) -> Void)?
+  public var onPwdChange: ((String) -> Void)?
+  public var onCommandFinished: ((Int16, UInt64) -> Void)?
+  public var onDesktopNotification: ((String, String) -> Void)?
+  public var onBecomeFirstResponder: (() -> Void)?
+  public var onConfigChange: (() -> Void)?
+  public var onScrollbarUpdate: ((UInt64, UInt64, UInt64) -> Void)?
+  public var onCellSizeChange: ((UInt32, UInt32) -> Void)?
+  public var onChildExited: ((UInt32, UInt64) -> Void)?
   public var initialWorkingDirectory: String?
-
-  /// 子プロセスが終了し「任意のキーでクローズ」待ちの状態かどうか。
+  /// Set before the view joins a window to show a Rex block instead of a local shell.
+  public var remotePane: RemotePaneReference?
   public var isChildExited: Bool {
     childExited
   }
 
-  /// フォアグラウンドプロセスの作業ディレクトリを返す。
-  /// `proc_pidinfo` を使用して PID から CWD を取得する。
+  private var childExited = false
   public var currentWorkingDirectory: String? {
-    guard let surface else { return nil }
-    let pid = ghostty_surface_foreground_pid(surface)
-    guard pid > 0 else { return nil }
-    var pathInfo = proc_vnodepathinfo()
-    let expectedSize = Int32(MemoryLayout<proc_vnodepathinfo>.size)
-    let ret = proc_pidinfo(Int32(pid), PROC_PIDVNODEPATHINFO, 0, &pathInfo, expectedSize)
-    guard ret == expectedSize else { return nil }
-    return withUnsafePointer(to: &pathInfo.pvi_cdir.vip_path) {
-      $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) {
-        String(cString: $0)
-      }
-    }
+    workingDirectory
   }
 
-  lazy var searchController = SearchController(terminalView: self)
+  private var workingDirectory: String?
 
-  /// ウィンドウのキー・可視状態変化を監視するオブザーバー。
-  private var windowObservers: [any NSObjectProtocol] = []
-  /// タブ管理上、この surface が表示対象かどうか。
-  private var isTabVisible = true
-  /// AppKit window が画面上で visible とみなされるかどうか。
-  private var isWindowVisible = false
-  /// タブ管理上、この surface に focus を与えたいかどうか。
-  private var wantsSurfaceFocus = false
-  /// teardown 後に遅延 lifecycle callback から surface が再作成されるのを防ぐ。
-  private var isTornDown = false
-  /// ``isChildExited`` のバッキングストア。
-  private var childExited = false
-
-  /// 現在のマウスカーソル形状。
+  var session: (any TerminalSessionProtocol)?
+  var terminalFrame: TerminalFrame?
+  var font: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular)
+  var cellSize = NSSize(width: 8, height: 16)
+  var fontSize: CGFloat = 13
   var currentCursor: NSCursor = .iBeam
-
-  /// IME の未確定テキスト（marked text）。
-  var markedTextStorage: NSMutableAttributedString = .init()
-  /// IME の選択範囲。
-  var markedSelectedRange: NSRange = .init(location: NSNotFound, length: 0)
-  /// keyDown で処理中のイベントを保持する。
-  var currentKeyEvent: NSEvent?
-  /// interpretKeyEvents 中に insertText で蓄積されたテキスト。
-  /// nil でなければ keyDown 処理中であることを示す。
+  var markedTextStorage = NSMutableAttributedString()
+  var markedSelectedRange = NSRange(location: NSNotFound, length: 0)
   var keyTextAccumulator: [String]?
+  var currentKeyEvent: NSEvent?
+  var mouseReporting = false
+  var mousePressed = false
+  var scrollRemainder: CGFloat = 0
+  var cursorPhase = true
+  var blinkTimer: Timer?
+  var configObserver: (any NSObjectProtocol)?
+  var tornDown = false
+  var wantsFocus = true
+  var tabVisible = true
+  /// A remote session's connection state, drawn as a small badge (nil: none).
+  var statusText: String?
+  var glyphCache: [GlyphKey: CTLine] = [:]
+  var fontCache: [UInt16: NSFont] = [:]
+  lazy var searchController = SearchController(terminalView: self)
 
   override public var isFlipped: Bool {
     true
@@ -113,7 +68,10 @@ public class TerminalView: NSView { // swiftlint:disable:this type_body_length
   override public init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
-    layerContentsRedrawPolicy = .duringViewResize
+    applyConfiguration()
+    configObserver = NotificationCenter.default.addObserver(
+      forName: GhosttyApp.configChanged, object: nil, queue: .main
+    ) { [weak self] _ in MainActor.assumeIsolated { self?.applyConfiguration() } }
   }
 
   @available(*, unavailable)
@@ -121,208 +79,170 @@ public class TerminalView: NSView { // swiftlint:disable:this type_body_length
     fatalError()
   }
 
-  deinit {
-    assert(surface == nil, "teardown() must be called before deallocation")
-  }
-
-  /// サーフェスを解放し、検索バーを除去する。
-  ///
-  /// `deinit` 前に必ず呼び出すこと。呼び出さない場合はアサーションが発生する。
   public func teardown() {
-    isTornDown = true
-    removeWindowObservers()
+    guard !tornDown else { return }
+    tornDown = true
+    blinkTimer?.invalidate()
+    blinkTimer = nil
+    if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+    configObserver = nil
     searchController.teardown()
-
-    surfaceLock.lock()
-    guard let surface else {
-      surfaceLock.unlock()
-      return
-    }
-    self.surface = nil
-    ghostty_surface_free(surface)
-    surfaceLock.unlock()
-    Unmanaged.passUnretained(self).release()
+    session?.close()
+    session = nil
   }
-
-  // MARK: - Layer
-
-  override public func makeBackingLayer() -> CALayer {
-    CAMetalLayer()
-  }
-
-  // MARK: - Lifecycle
 
   override public func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    guard !isTornDown else { return }
-    removeWindowObservers()
-
-    guard let window else {
-      isWindowVisible = false
-      applyVisibility()
-      applyResolvedFocus()
-      return
-    }
-
-    isWindowVisible = window.occlusionState.contains(.visible)
-    addWindowObservers(for: window)
-
-    guard surface == nil else {
-      applyVisibility()
-      applyResolvedFocus()
-      return
-    }
-
-    DispatchQueue.main.async { [weak self] in
-      guard let self, self.window != nil, surface == nil else { return }
-      createSurface()
-    }
+    guard window != nil, !tornDown else { return }
+    if session == nil { createSession() }
+    resizeSession()
   }
 
   override public func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
-    guard !isTornDown else { return }
-    if surface == nil, window != nil, newSize.width > 0, newSize.height > 0 {
-      createSurface()
-      return
-    }
-    guard let surface else { return }
-    let scale = window?.backingScaleFactor ?? 2.0
-    ghostty_surface_set_size(surface, UInt32(newSize.width * scale), UInt32(newSize.height * scale))
+    resizeSession()
   }
 
   override public func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    guard let surface, let window else { return }
-    let scale = window.backingScaleFactor
-    (layer as? CAMetalLayer)?.contentsScale = scale
-    ghostty_surface_set_content_scale(surface, scale, scale)
+    resizeSession()
   }
 
   override public func becomeFirstResponder() -> Bool {
     let result = super.becomeFirstResponder()
-    if result {
-      applyResolvedFocus()
+    if result { session?.focus(true)
       onBecomeFirstResponder?()
+      needsDisplay = true
     }
     return result
   }
 
   override public func resignFirstResponder() -> Bool {
-    let result = super.resignFirstResponder()
-    if result {
-      applyResolvedFocus()
-    }
-    return result
+    session?.focus(false)
+    needsDisplay = true
+    return super.resignFirstResponder()
   }
 
-  /// サーフェスのオクルージョン状態を libghostty に通知する。
   public func setOccluded(_ occluded: Bool) {
-    isTabVisible = !occluded
-    applyVisibility()
-    applyResolvedFocus()
+    tabVisible = !occluded
+    needsDisplay = !occluded
   }
 
-  /// サーフェスのフォーカス状態を libghostty に通知する。
   public func setFocus(_ focused: Bool) {
-    wantsSurfaceFocus = focused
-    applyResolvedFocus()
+    wantsFocus = focused
+    session?.focus(focused)
+    needsDisplay = true
   }
 
-  /// 子プロセスの終了を記録し、``onChildExited`` で UI に通知する。
-  ///
-  /// ウィンドウに載っていない（破棄途中の）ビューでは通知しない。
-  func handleChildExited(exitCode: UInt32, runtimeMs: UInt64) {
-    guard window != nil, !childExited else { return }
-    childExited = true
-    onChildExited?(exitCode, runtimeMs)
+  private func createSession() {
+    guard !tornDown else { return }
+    let settings = GhosttyApp.shared
+    let session = makeSession()
+    self.session = session
+    do {
+      try session.start { [weak self] event in
+        DispatchQueue.main.async { [weak self] in self?.handle(event) }
+      }
+    } catch {
+      self.session = nil
+      childExited = true
+      onChildExited?(127, 0)
+      NSLog("Terminal session failed: %@", String(describing: error))
+    }
+    session.configureColors(settings.colors)
+    blinkTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.cursorPhase.toggle()
+        if self.terminalFrame?.cursorBlinking == true { self.needsDisplay = true }
+      }
+    }
   }
 
-  // MARK: - Private
+  private func handle(_ event: SessionEvent) {
+    guard !tornDown else { return }
+    switch event {
+    case let .frame(frame):
+      terminalFrame = frame
+      mouseReporting = frame.mouseReporting
+      onScrollbarUpdate?(frame.scrollTotal, frame.scrollOffset, frame.scrollLength)
+      needsDisplay = true
+    case let .title(title): onTitleChange?(title)
+    case let .workingDirectory(path):
+      workingDirectory = path.isEmpty ? nil : path
+      onPwdChange?(path)
+    case .bell: onBell?()
+    case let .commandFinished(code, elapsed): onCommandFinished?(code, elapsed)
+    case let .notification(title, body): onDesktopNotification?(title, body)
+    case let .exited(code, elapsed):
+      childExited = true
+      onChildExited?(code, elapsed)
+    case let .searchResults(total, selected):
+      updateSearchTotal(total)
+      updateSearchSelected(selected)
+    case let .clipboard(text):
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(text, forType: .string)
+    case let .error(message): NSLog("Terminal: %@", message)
+    case let .status(text):
+      statusText = text
+      needsDisplay = true
+    }
+  }
 
-  private func createSurface() {
-    guard !isTornDown else { return }
-    guard let app = GhosttyApp.shared.app, let window else { return }
-    guard bounds.width > 0, bounds.height > 0 else { return }
+  func applyConfiguration() {
+    fontSize = GhosttyApp.shared.fontSize
+    updateFont()
+    session?.configureColors(GhosttyApp.shared.colors)
+    onConfigChange?()
+  }
 
-    let retainedSelf = Unmanaged.passRetained(self)
-    let ptr = retainedSelf.toOpaque()
+  func updateFont() {
+    font = NSFont(name: GhosttyApp.shared.fontFamily, size: fontSize)
+      ?? .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+    fontCache.removeAll()
+    glyphCache.removeAll()
+    cellSize = NSSize(width: ceil(("M" as NSString).size(withAttributes: [.font: font]).width),
+                      height: ceil(font.ascender - font.descender + font.leading + 2))
+    resizeSession()
+    needsDisplay = true
+  }
 
-    var config = ghostty_surface_config_new()
-    config.platform_tag = GHOSTTY_PLATFORM_MACOS
-    config.platform.macos = ghostty_platform_macos_s(nsview: ptr)
-    config.userdata = ptr
-    config.scale_factor = window.backingScaleFactor
+  func resizeSession() {
+    guard cellSize.width > 0, cellSize.height > 0, !tornDown else { return }
+    let scale = window?.backingScaleFactor ?? 2
+    session?.resize(columns: max(1, Int(bounds.width / cellSize.width)),
+                    rows: max(1, Int(bounds.height / cellSize.height)),
+                    cellWidth: Int(cellSize.width * scale), cellHeight: Int(cellSize.height * scale))
+    onCellSizeChange?(UInt32(cellSize.width * scale), UInt32(cellSize.height * scale))
+  }
+}
 
-    let cwdCString = initialWorkingDirectory.flatMap { strdup($0) }
-    defer { cwdCString.map { free($0) } }
-    config.working_directory = UnsafePointer(cwdCString)
-
-    let newSurface = ghostty_surface_new(app, &config)
-    if let newSurface {
-      surface = newSurface
-
-      let scale = window.backingScaleFactor
-      (layer as? CAMetalLayer)?.contentsScale = scale
-      ghostty_surface_set_content_scale(newSurface, scale, scale)
-      ghostty_surface_set_size(
-        newSurface,
-        UInt32(bounds.width * scale),
-        UInt32(bounds.height * scale)
+extension TerminalView {
+  private func makeSession() -> any TerminalSessionProtocol {
+    if let remotePane {
+      // All panes of a Rex session share one control connection; this pane adds its data stream.
+      let link = RexLinkRegistry.shared.link(sessionID: remotePane.sessionID)
+      return RexRemoteSession(
+        target: RexTarget(sessionID: remotePane.sessionID, blockID: remotePane.blockID,
+                          exactBlock: remotePane.blockID != nil),
+        clientName: "swift-terminal",
+        ownership: .request,
+        link: link
       )
-      isWindowVisible = window.occlusionState.contains(.visible)
-      applyVisibility()
-      applyResolvedFocus()
-    } else {
-      retainedSelf.release()
     }
-  }
-
-  private func addWindowObservers(for window: NSWindow) {
-    let names: [Notification.Name] = [
-      NSWindow.didBecomeKeyNotification,
-      NSWindow.didResignKeyNotification,
-      NSWindow.didChangeOcclusionStateNotification
-    ]
-
-    for name in names {
-      let notificationName = name
-      windowObservers.append(
-        NotificationCenter.default.addObserver(
-          forName: notificationName, object: window, queue: .main
-        ) { [weak self] _ in
-          MainActor.assumeIsolated {
-            guard let self else { return }
-            if notificationName == NSWindow.didChangeOcclusionStateNotification {
-              self.isWindowVisible = self.window?.occlusionState.contains(.visible) ?? false
-              self.applyVisibility()
-            }
-            self.applyResolvedFocus()
-          }
-        }
-      )
-    }
-  }
-
-  private func removeWindowObservers() {
-    for observer in windowObservers {
-      NotificationCenter.default.removeObserver(observer)
-    }
-    windowObservers.removeAll()
-  }
-
-  private func applyVisibility() {
-    guard let surface else { return }
-    ghostty_surface_set_occlusion(surface, isTabVisible && isWindowVisible)
-  }
-
-  private func applyResolvedFocus() {
-    guard let surface else { return }
-    let focused = wantsSurfaceFocus
-      && isTabVisible
-      && isWindowVisible
-      && window?.isKeyWindow == true
-      && window?.firstResponder === self
-    ghostty_surface_set_focus(surface, focused)
+    let settings = GhosttyApp.shared
+    let resources = Bundle.module.resourceURL?.appendingPathComponent("ghostty-resources").path
+    let command = settings.command
+    let executableShell = command.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
+    let configuration = SessionConfiguration(
+      shell: executableShell ??
+        (command == nil ? (ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh") : "/bin/sh"),
+      arguments: executableShell == nil ? command.map { ["sh", "-lc", $0] } : nil,
+      workingDirectory: initialWorkingDirectory ?? FileManager.default.homeDirectoryForCurrentUser.path,
+      resourcesDirectory: resources
+    )
+    workingDirectory = configuration.workingDirectory
+    return PTYSession(configuration: configuration)
   }
 }

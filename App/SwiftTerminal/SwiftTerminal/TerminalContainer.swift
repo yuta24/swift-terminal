@@ -1,4 +1,3 @@
-import GhosttyKit
 import SwiftUI
 import Terminal
 
@@ -32,7 +31,8 @@ struct TerminalContainerRepresentable: NSViewRepresentable {
       splitTrees: model.splitTrees,
       focusedLeafIDs: model.focusedLeafIDs,
       consumePending: { coordinator.consumePendingTransfer(for: $0) },
-      workingDirectories: model.leafWorkingDirectories
+      workingDirectories: model.leafWorkingDirectories,
+      remoteZoomedLeaves: model.remoteZoomedLeaves
     )
     container.updateScrollbarVisibility(settings.showScrollbar)
   }
@@ -95,6 +95,9 @@ final class ModelBinder {
     container.onTreeUpdate = { [weak self] sessionID, updatedTree in
       self?.model?.updateSplitTree(updatedTree, for: sessionID)
     }
+    container.onRemoteRatio = { [weak self] sessionID, split, ratio in
+      self?.model?.setRemoteRatio(ratio, split: split, for: sessionID)
+    }
     container.onFocusChange = { [weak self] sessionID, leafID in
       self?.model?.setFocusedLeaf(leafID, for: sessionID)
     }
@@ -132,6 +135,7 @@ class TerminalContainerView: NSView {
   var onGotoSplit: ((UUID, ghostty_action_goto_split_e) -> Void)?
   var onTreeUpdate: ((UUID, SplitNode) -> Void)?
   var onFocusChange: ((UUID, UUID) -> Void)?
+  var onRemoteRatio: ((UUID, SplitNode.Split, CGFloat) -> Void)?
   var onPwdChange: ((String, UUID) -> Void)?
   var onCommandFinished: ((Int16, UInt64, UUID) -> Void)?
   var onDesktopNotification: ((String, String, UUID) -> Void)?
@@ -142,9 +146,12 @@ class TerminalContainerView: NSView {
     splitTrees: [UUID: SplitNode],
     focusedLeafIDs: [UUID: UUID],
     consumePending: ((UUID) -> TerminalView?)? = nil,
-    workingDirectories: [UUID: String] = [:]
+    workingDirectories: [UUID: String] = [:],
+    remoteZoomedLeaves: [UUID: UUID] = [:]
   ) {
     let sessionIDs = Set(sessions.map(\.id))
+    let remotePanes = Self.remotePanes(in: sessions, trees: splitTrees)
+    let remoteTabs = Set(sessions.filter { $0.remote != nil }.map(\.id))
 
     for id in splitContainers.keys where !sessionIDs.contains(id) {
       if detachedIDs.contains(id) {
@@ -166,6 +173,11 @@ class TerminalContainerView: NSView {
 
     for (sessionID, sc) in splitContainers {
       let isSelected = sessionID == selectedID
+      sc.remotePanes = remotePanes
+      sc.zoomedLeafID = remoteZoomedLeaves[sessionID]
+      sc.onRemoteRatio = remoteTabs.contains(sessionID) ? { [weak self] split, ratio in
+        self?.onRemoteRatio?(sessionID, split, ratio)
+      } : nil
       let node = splitTrees[sessionID] ?? .leaf(id: sessionID)
       let focusedID = focusedLeafIDs[sessionID] ?? sessionID
 
@@ -192,6 +204,25 @@ class TerminalContainerView: NSView {
       currentSelectedID = selectedID
       onHoverUrlUpdate?(nil)
     }
+  }
+
+  /// Rex タブの各リーフ → 接続先。リーフ ID はブロック ID の UUID（未分割で復元された
+  /// 旧形式のタブではタブ ID で、その場合はフォーカス中のターミナルを開く）。
+  private static func remotePanes(
+    in sessions: [TerminalSession], trees: [UUID: SplitNode]
+  ) -> [UUID: RemotePaneReference] {
+    var panes = [UUID: RemotePaneReference]()
+    for session in sessions {
+      guard let remote = session.remote else { continue }
+      for leaf in trees[session.id]?.allLeafIDs ?? [session.id] {
+        panes[leaf] = RemotePaneReference(
+          sessionID: remote.sessionID,
+          blockID: leaf == session.id ? nil : RexLeafID.block(forLeaf: leaf),
+          label: remote.label
+        )
+      }
+    }
+    return panes
   }
 
   /// 全リーフの作業ディレクトリを取得する。

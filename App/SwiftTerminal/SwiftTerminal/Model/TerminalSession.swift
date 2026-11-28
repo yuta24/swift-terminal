@@ -1,4 +1,5 @@
 import Foundation
+import Terminal
 
 /// 個々のターミナルタブを表すセッション。
 ///
@@ -9,13 +10,16 @@ struct TerminalSession: Identifiable, Codable {
   let id: UUID
   /// タブに表示されるタイトル。
   var title: String
+  /// Rex セッションを表示するタブの場合の接続先。ローカルシェルなら `nil`。
+  var remote: RemotePaneReference?
 
   /// 新しいセッションを作成する。
   /// - Parameters:
   ///   - id: セッション ID。省略時は自動生成。
   ///   - title: 初期タイトル。
-  init(id: UUID = UUID(), title: String) {
+  init(id: UUID = UUID(), title: String, remote: RemotePaneReference? = nil) {
     self.id = id
     self.title = title
+    self.remote = remote
   }
 }

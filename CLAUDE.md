@@ -1,68 +1,75 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
-## Build Commands
+## Build commands
 
 ```bash
-# Terminal library (SPM)
-swift build
-swift test
-./scripts/test.sh                    # Run all tests
-./scripts/test.sh Performance        # Run filtered tests
-
-# SwiftTerminal app (Xcode) — quiet output, errors/warnings only
-./scripts/build.sh          # Debug
-./scripts/build.sh Release  # Release
-
-# Rebuild GhosttyKit.xcframework from source
-./scripts/setup-libghostty.sh
+mise exec -- ./scripts/setup-libghostty.sh --prebuilt
+./scripts/build.sh          # Debug app
+./scripts/build.sh Release
+./scripts/test.sh           # All SPM tests
+./scripts/test.sh Performance
 ```
 
-Do NOT use `xcodebuild` directly — its verbose output consumes excessive context. Always use `scripts/build.sh`.
+Do NOT invoke `xcodebuild` directly. Always use `scripts/build.sh`, which preserves
+its exit status and prints diagnostics. `scripts/test.sh` runs `xcrun swift test`
+so Xcode's Swift is used, not a Swiftly or other toolchain `swift` on PATH.
 
-## Build Prerequisites
+## Dependency and prerequisites
 
-`vendor/GhosttyKit.xcframework` is gitignored, so a fresh clone must run
-`./scripts/setup-libghostty.sh` before anything else builds. That script needs:
+The binary target is **GhosttyVt**, at `vendor/ghostty-vt.xcframework` (gitignored).
+It exposes the stable libghostty-vt C ABI through `ghostty/vt.h`, pinned to
+**vt-1.0.2**, commit `573c4a21e02311ae87844af26b6a7a179f82858e`.
+GhosttyKit and Ghostty's internal `ghostty.h` app/surface API are not used.
 
-- **Zig matching ghostty's `minimum_zig_version`** (0.16.0 as of upstream `4714732`). The
-  version is pinned in mise, but a stale `zig` may sit earlier on `PATH` — run the script as
-  `mise exec -- ./scripts/setup-libghostty.sh`. It fails fast with the offending path when the
-  version is too old.
-- **An Xcode with the Metal Toolchain installed.** Xcode 27 betas ship without it and the shader
-  compile fails. The script falls back to the newest installed Xcode that has it; if none does,
-  install it with `xcodebuild -downloadComponent MetalToolchain`.
+The mise pin is **Zig 0.17.1**, which satisfies upstream vt-1.0.2's **0.17.x**
+requirement. Source builds use `mise exec -- ./scripts/setup-libghostty.sh`, which
+runs `zig build -Demit-lib-vt=true -Demit-xcframework=true` and needs Xcode's
+Apple SDKs, but not the Metal toolchain. `--prebuilt` remains available: it
+downloads upstream's official 1.0.2 xcframework and verifies its pinned SHA-256.
+Do not silently patch upstream's version check or use an unstable commit.
+All Zig commands use `mise exec --`.
 
-The script defaults to ghostty `main` (`--ref` to pin a tag or commit) and prints the revision it
-actually built. Note that `ghostty_action_tag_e` gains members mid-enum upstream, so the header and
-the static library must always be regenerated together — never mix a stale `ghostty.h` with a new
-`libghostty-internal.a`.
+`Sources/Terminal/Resources/ghostty-resources/` is **generated output**. Never
+hand-edit it. The setup script regenerates terminfo from the pinned upstream
+Zig definition, copies shell integration, and copies the pinned themes package
+and licenses. Regenerate the binary, headers, and resources together.
 
 ## Architecture
 
-This project has two build targets sharing a monorepo:
+- **TerminalSession** (`Sources/TerminalSession/`): Foundation/Darwin session
+  target, independent of AppKit/SwiftUI. `TerminalSessionProtocol` uses value-only
+  requests/events. `PTYSession` owns its PTY, child, serial dispatch queue, and
+  VT state. C callbacks never touch UI objects. `VTScreen` owns all borrowed C
+  handles; immutable `TerminalFrame` values cross to the UI. This boundary is
+  intended for a future daemon transport; no daemon is implemented here.
+- **CTerminalPTY**: tiny `forkpty`/`execve` helper. Allocate argv/environment in
+  the parent; only async-signal-safe operations run in the post-fork child.
+- **Terminal** (`Sources/Terminal/`): reusable AppKit view library. `TerminalView`
+  renders the grid with Core Text/Core Graphics, caches glyph layouts, implements
+  NSTextInputClient, and forwards input through the session protocol. It retains
+  its public callbacks and `teardown()` lifecycle. Split direction compatibility
+  names are owned by Terminal, not by an imported Ghostty app header.
+- **SwiftTerminal** (`App/SwiftTerminal/`): SwiftUI app, sidebar, tabs, splits,
+  settings and session persistence. It imports Terminal only.
 
-- **`Terminal` (SPM library)** — `Sources/Terminal/` — Reusable AppKit-based terminal view library powered by libghostty (GhosttyKit). The primary public API is `TerminalView` (NSView subclass). This is what external consumers `import Terminal` for.
-- **`SwiftTerminal` (Xcode app)** — `App/SwiftTerminal/` — macOS application that uses the Terminal library. Built via Xcode project (`.xcodeproj`), not SPM.
+Automatic shell integration is injected for zsh, bash and fish login shells.
+libghostty-vt preserves OSC 133 markers and emits semantic prompt callbacks.
+Command completion durations are **nanoseconds**; child runtime callbacks use
+**milliseconds**, matching the existing app API.
 
-GhosttyKit.xcframework is a vendored binary target (built from [Ghostty](https://github.com/ghostty-org/ghostty) via Zig) that provides the terminal emulation C API (`ghostty.h`). The C types (`ghostty_app_t`, `ghostty_surface_t`, `ghostty_config_t`, etc.) are imported as Swift opaque pointers.
+Unlike the former embed API, libghostty-vt returns **raw OSC 7 strings**. Decode
+`file://` and `kitty-shell-cwd://` URIs in the session layer; accept only local
+hosts and decode percent escapes exactly once. Never use remote paths as local
+pane working directories. OSC 9/1337 bare absolute paths are also supported.
 
-**Shell integration** is bundled via `GHOSTTY_RESOURCES_DIR`. libghostty automatically injects shell integration scripts (bash, zsh, fish, elvish, nushell) at shell startup, enabling OSC 7 (working directory reporting) and OSC 133 (semantic prompts / command tracking). The corresponding action handlers (`GHOSTTY_ACTION_PWD`, `GHOSTTY_ACTION_COMMAND_FINISHED`, `GHOSTTY_ACTION_PROMPT_TITLE`) are implemented in `GhosttyApp+Actions.swift`. Per-pane working directories are tracked in `WindowModel.leafWorkingDirectories`.
+`GhosttyApp` remains as a compatibility settings facade, not a C app singleton.
+It supports font, theme/color/palette, and command settings. See README and
+`docs/libghostty-vt-migration.md` for migration gaps.
 
-`Sources/Terminal/Resources/ghostty-resources/` (the shell integration scripts plus the
-`xterm-ghostty` terminfo entry) is **generated output** — `setup-libghostty.sh` overwrites it from
-the ghostty build. Never hand-edit it; it is the only part of the vendored build that is tracked in
-git, so it changes whenever libghostty is updated.
+## Platform
 
-The OSC 7 payload is not a fixed format: bash, zsh, and elvish now report
-`kitty-shell-cwd://<host><path>` (previously `file://localhost<path>`), while fish uses its own
-built-in reporting. libghostty parses the URL and hands us a plain path via `GHOSTTY_ACTION_PWD`, so
-do not parse the scheme in Swift.
-
-## Language & Platform
-
-- Swift 6 (`swiftLanguageModes: [.v6]`), swift-tools-version 6.2
-- macOS 26+ only
-- AppKit for the library (NSView), SwiftUI for the app shell
-- `ApproachableConcurrency` and `MainActor` default isolation enabled
+Swift 6 / swift-tools-version 6.2, macOS 26+. AppKit for Terminal, SwiftUI for the
+app. The session target has no default MainActor isolation; keep all mutable
+PTY/VT state on its serial queue. The app enables MainActor default isolation
+and ApproachableConcurrency. Run the existing SwiftFormat and SwiftLint scripts
+when changing Swift sources.

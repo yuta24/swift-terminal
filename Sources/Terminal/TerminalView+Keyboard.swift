@@ -1,153 +1,64 @@
 import AppKit
-import GhosttyKit
-
-// MARK: - Keyboard
+import GhosttyVt
+import TerminalSession
 
 extension TerminalView {
   override public func keyDown(with event: NSEvent) {
-    // 子プロセス終了後は任意のキーでサーフェスをクローズする。
-    //
-    // libghostty も同等の処理を持つが、キーがエンコード結果を生む場合に限られる。
-    // バナーの文言どおり「任意のキー」で閉じるため、ここで直接通知する。
-    if isChildExited {
-      onClose?()
+    if isChildExited { onClose?()
       return
     }
-
-    guard let surface else {
-      interpretKeyEvents([event])
-      return
-    }
-
-    let mods = translateModifiers(event.modifierFlags)
-    let translationMods = ghostty_surface_key_translation_mods(surface, mods)
-
-    if consumeAsBinding(event, surface: surface, translationMods: translationMods) {
-      return
-    }
-
-    let markedTextBefore = markedTextStorage.length > 0
-
+    // App menu equivalents handle Command shortcuts before keyDown.
+    let hadMarkedText = hasMarkedText()
     currentKeyEvent = event
     keyTextAccumulator = []
-    defer {
+    defer { currentKeyEvent = nil
       keyTextAccumulator = nil
-      currentKeyEvent = nil
     }
-
     interpretKeyEvents([event])
-
-    let composing = markedTextStorage.length > 0 || markedTextBefore
-    let action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
-
-    if let list = keyTextAccumulator, !list.isEmpty {
-      for text in list {
-        sendKeyEvent(
-          action,
-          event: event,
-          translationMods: translationMods,
-          text: text
-        )
+    let action = event.isARepeat ? GHOSTTY_KEY_ACTION_REPEAT : GHOSTTY_KEY_ACTION_PRESS
+    if let text = keyTextAccumulator, !text.isEmpty {
+      for part in text {
+        sendKey(event, text: part, action: action, composing: false)
       }
     } else {
-      sendKeyEvent(
-        action,
-        event: event,
-        translationMods: translationMods,
-        text: event.ghosttyCharacters,
-        composing: composing
-      )
+      sendKey(event, text: event.ghosttyCharacters ?? "", action: action,
+              composing: hasMarkedText() || hadMarkedText)
     }
-  }
-
-  /// キーイベントが libghostty のキーバインドとして消費された場合に `true` を返す。
-  ///
-  /// IME の未確定テキストがある間はバインドを評価しない。
-  private func consumeAsBinding(
-    _ event: NSEvent,
-    surface: ghostty_surface_t,
-    translationMods: ghostty_input_mods_e
-  ) -> Bool {
-    guard markedTextStorage.length == 0 else { return false }
-
-    var input = ghostty_input_key_s()
-    input.action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
-    input.mods = translationMods
-    input.consumed_mods = GHOSTTY_MODS_NONE
-    input.keycode = UInt32(event.keyCode)
-    input.composing = false
-
-    var flags = GHOSTTY_BINDING_FLAGS_CONSUMED
-    guard ghostty_surface_key_is_binding(surface, input, &flags) else { return false }
-    _ = ghostty_surface_key(surface, input)
-    return true
+    cursorPhase = true
+    needsDisplay = true
   }
 
   override public func keyUp(with event: NSEvent) {
-    guard !isChildExited, let surface else { return }
-
-    var input = ghostty_input_key_s()
-    input.action = GHOSTTY_ACTION_RELEASE
-    input.mods = translateModifiers(event.modifierFlags)
-    input.consumed_mods = GHOSTTY_MODS_NONE
-    input.keycode = UInt32(event.keyCode)
-    _ = ghostty_surface_key(surface, input)
+    guard !isChildExited else { return }
+    sendKey(event, text: "", action: GHOSTTY_KEY_ACTION_RELEASE, composing: hasMarkedText())
   }
 
   override public func flagsChanged(with event: NSEvent) {
-    guard let surface else { return }
-
-    let flags = event.modifierFlags
     let pressed: Bool
     switch event.keyCode {
-    case 0x38, 0x3C: pressed = flags.contains(.shift)
-    case 0x3B, 0x3E: pressed = flags.contains(.control)
-    case 0x3A, 0x3D: pressed = flags.contains(.option)
-    case 0x37, 0x36: pressed = flags.contains(.command)
-    case 0x39: pressed = flags.contains(.capsLock)
+    case 0x38, 0x3C: pressed = event.modifierFlags.contains(.shift)
+    case 0x3B, 0x3E: pressed = event.modifierFlags.contains(.control)
+    case 0x3A, 0x3D: pressed = event.modifierFlags.contains(.option)
+    case 0x37, 0x36: pressed = event.modifierFlags.contains(.command)
+    case 0x39: pressed = event.modifierFlags.contains(.capsLock)
     default: return
     }
-
-    var input = ghostty_input_key_s()
-    input.action = pressed ? GHOSTTY_ACTION_PRESS : GHOSTTY_ACTION_RELEASE
-    input.mods = translateModifiers(flags)
-    input.consumed_mods = GHOSTTY_MODS_NONE
-    input.keycode = UInt32(event.keyCode)
-    _ = ghostty_surface_key(surface, input)
+    sendKey(event, text: "", action: pressed ? GHOSTTY_KEY_ACTION_PRESS : GHOSTTY_KEY_ACTION_RELEASE,
+            composing: hasMarkedText())
   }
 
-  private func sendKeyEvent(
-    _ action: ghostty_input_action_e,
-    event: NSEvent,
-    translationMods: ghostty_input_mods_e,
-    text: String?,
-    composing: Bool = false
-  ) {
-    guard let surface else { return }
-
-    var input = ghostty_input_key_s()
-    input.action = action
-    input.mods = translationMods
-    input.consumed_mods = translateModifiers(
-      event.modifierFlags.subtracting([.control, .command])
-    )
-    input.keycode = UInt32(event.keyCode)
-    input.composing = composing
-
-    input.unshifted_codepoint = 0
-    if let chars = event.characters(byApplyingModifiers: []),
-       let codepoint = chars.unicodeScalars.first {
-      input.unshifted_codepoint = codepoint.value
-    }
-
-    if let text, !text.isEmpty,
-       let first = text.utf8.first, first >= 0x20 {
-      text.withCString { cstr in
-        input.text = cstr
-        _ = ghostty_surface_key(surface, input)
-      }
-    } else {
-      _ = ghostty_surface_key(surface, input)
-    }
+  private func sendKey(_ event: NSEvent, text: String, action: GhosttyKeyAction, composing: Bool) {
+    // Control characters are encoded from the key + modifiers, never inserted as text.
+    let printable = text.unicodeScalars.first.map { $0.value >= 0x20 } == true ? text : ""
+    session?.key(TerminalKeyInput(code: translateKeyCode(event.keyCode).rawValue,
+                                  modifiers: translateModifiers(event.modifierFlags),
+                                  consumedModifiers: translateModifiers(event.modifierFlags.subtracting([
+                                    .control,
+                                    .command
+                                  ])),
+                                  text: printable,
+                                  unshifted: event.characters(byApplyingModifiers: [])?.unicodeScalars.first?
+                                    .value ?? 0,
+                                  action: action.rawValue, composing: composing))
   }
 }
