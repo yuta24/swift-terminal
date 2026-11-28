@@ -21,6 +21,12 @@ struct RexCommands: Commands {
       .keyboardShortcut("o", modifiers: [.command, .shift])
       .disabled(focusedWindowModel == nil)
 
+      Button("Undo Close Pane (Rex)") {
+        focusedWindowModel?.undoRemoteClose()
+      }
+      .keyboardShortcut("t", modifiers: [.command, .shift])
+      .disabled(focusedWindowModel?.isSelectedRemote != true)
+
       Button("Toggle Pane Zoom (Rex)") {
         focusedWindowModel?.toggleRemoteZoom()
       }

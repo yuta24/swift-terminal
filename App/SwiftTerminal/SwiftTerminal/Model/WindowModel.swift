@@ -360,6 +360,12 @@ extension WindowModel {
     remoteHandler?.remoteToggleZoom(tab: remote, leaf: focusedLeaf(for: tab))
   }
 
+  /// 選択中の Rex タブで直前に閉じたペインを戻す（サーバーが約 1 分間保持している間だけ）。
+  func undoRemoteClose() {
+    guard let tab = selectedSessionID, let remote = remoteTab(forLeaf: tab) else { return }
+    remoteHandler?.remoteUndoClose(tab: remote)
+  }
+
   /// Rex タブのディバイダー操作。ローカルのツリーは変えず、比率をサーバーへ送る。
   func setRemoteRatio(_ ratio: CGFloat, split: SplitNode.Split, for tab: UUID) {
     remoteHandler?.remoteSetRatio(tab: tab, split: split, ratio: ratio)

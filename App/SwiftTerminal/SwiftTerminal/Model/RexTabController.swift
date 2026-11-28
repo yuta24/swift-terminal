@@ -9,6 +9,7 @@ protocol RemoteTabHandling: AnyObject {
   func remoteMoveFocus(tab: UUID, from leaf: UUID, move: RemoteFocusMove)
   func remoteFocus(tab: UUID, leaf: UUID)
   func remoteClose(tab: UUID, leaf: UUID)
+  func remoteUndoClose(tab: UUID)
   func remoteToggleZoom(tab: UUID, leaf: UUID)
   func remoteSetRatio(tab: UUID, split: SplitNode.Split, ratio: CGFloat)
   func remoteTabClosed(_ tab: UUID)
@@ -144,9 +145,17 @@ final class RexTabController {
     run("focus") { try await $0.focus(block: block) }
   }
 
+  /// サーバー側で取り消し可能なクローズ（約 1 分間ブロックが保持される）。
   func close(leaf: UUID) {
     guard let block = block(for: leaf) else { return }
-    run("close") { try await $0.close(block: block) }
+    run("close") { try await $0.close(block: block, undoable: true) }
+  }
+
+  /// 直前に閉じたペインを元の位置に戻す（`client.undo_close`）。戻ったペインは次の view で現れる。
+  func undoClose() {
+    run("undo close") { link in
+      if try await link.undoClose() == nil { NSLog("Rex undo close: nothing to reopen") }
+    }
   }
 
   func toggleZoom(leaf: UUID) {

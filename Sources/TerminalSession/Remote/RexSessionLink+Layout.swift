@@ -62,8 +62,25 @@ extension RexSessionLink {
   }
 
   /// `block.close`: ends the program in the block; closes its window if it was the last one.
-  public func close(block: String) async throws {
-    _ = try await request("block.close", ["block_id": .string(block)])
+  /// With `undoable` (a person closed it), the server holds the block for about a minute so that
+  /// `undoClose()` on this link can put it back.
+  public func close(block: String, undoable: Bool = false) async throws {
+    var fields: [String: JSONValue] = ["block_id": .string(block)]
+    if undoable { fields["undoable"] = .bool(true) }
+    _ = try await request("block.close", fields)
+  }
+
+  /// `client.undo_close`: reopens this client's newest undoable close, where it was, focused.
+  /// Returns the reopened block, or nil when there is nothing left to reopen (`not_found`).
+  /// A new client (after a long disconnect) has no closes to undo.
+  @discardableResult
+  public func undoClose() async throws -> String? {
+    do {
+      let result = try await call("client.undo_close", .object([:]))
+      return result["block_id"]?.string
+    } catch let RexError.remote(code, _, _) where code == "not_found" {
+      return nil
+    }
   }
 
   /// `session.resize_pane`: the border between a block on the before side and one on the after side.

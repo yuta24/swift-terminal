@@ -265,6 +265,10 @@ extension AppCoordinator: RemoteTabHandling {
     rexControllers[tab]?.close(leaf: leaf)
   }
 
+  func remoteUndoClose(tab: UUID) {
+    rexControllers[tab]?.undoClose()
+  }
+
   func remoteToggleZoom(tab: UUID, leaf: UUID) {
     rexControllers[tab]?.toggleZoom(leaf: leaf)
   }

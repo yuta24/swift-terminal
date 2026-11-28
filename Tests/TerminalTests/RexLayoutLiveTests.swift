@@ -126,6 +126,16 @@ struct RexLayoutLiveTests {
     layout = try #require(await Self.wait(link) { $0.focusedLeaf != RexLeafID.leaf(forBlock: first) })
     #expect(layout.focusedLeaf.map { layout.leaves.contains($0) } == true)
 
+    // An undoable close: the pane leaves the view at once and comes back where it was.
+    let beforeUndo = layout.tree
+    try await link.close(block: third, undoable: true)
+    layout = try #require(await Self.wait(link) { $0.leaves.count == 2 })
+    #expect(try await link.undoClose() == third)
+    layout = try #require(await Self.wait(link) { $0.leaves.count == 3 })
+    #expect(layout.tree == beforeUndo)
+    #expect(layout.focusedLeaf == RexLeafID.leaf(forBlock: third))
+    #expect(try await link.undoClose() == nil)
+
     // Close the third, then the second: the layout collapses back to one pane.
     try await link.close(block: third)
     layout = try #require(await Self.wait(link) { $0.leaves.count == 2 })
