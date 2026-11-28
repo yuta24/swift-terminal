@@ -24,6 +24,8 @@ final class AppCoordinator {
   private var isTerminating = false
   /// セッション保存が有効かどうか。`false` の場合は保存をスキップする。
   var sessionPersistenceEnabled = true
+  /// Rex タブごとのコントローラー（タブ ID がキー）。
+  private var rexControllers: [UUID: RexTabController] = [:]
 
   /// 新しいウィンドウモデルを作成し、管理下に追加する。
   /// - Returns: 作成された ``WindowModel``。
@@ -31,6 +33,7 @@ final class AppCoordinator {
   func createWindow(id: UUID = UUID()) -> WindowModel {
     if let existing = windowModels[id] { return existing }
     let model = WindowModel(id: id)
+    model.remoteHandler = self
     windowModels[model.id] = model
     windowOrder.append(model.id)
     return model
@@ -46,6 +49,7 @@ final class AppCoordinator {
     guard let model = windowModels.removeValue(forKey: id) else { return }
     let sessionIDs = Set(model.sessions.map(\.id))
     for sessionID in sessionIDs {
+      remoteTabClosed(sessionID)
       if let view = pendingTransfers.removeValue(forKey: sessionID) {
         view.teardown()
       }
@@ -120,6 +124,10 @@ final class AppCoordinator {
     }
 
     destModel.attachSession(session, at: adjustedIndex)
+    if let layout = rexControllers[sessionID]?.layout {
+      // The split tree does not travel with the tab; the server's layout is the source of truth.
+      destModel.applyRemoteLayout(layout, for: sessionID)
+    }
     for (leafID, pwd) in transferredPwds {
       destModel.updatePwd(pwd, for: leafID)
     }
@@ -163,7 +171,9 @@ extension AppCoordinator {
         validated.selectedSessionID = validated.sessions.first?.id
       }
       let model = WindowModel(restoring: validated)
+      model.remoteHandler = self
       windowModels[model.id] = model
+      startRemoteTabs(in: model)
       windowOrder.append(model.id)
       if let frame = validated.frame {
         savedWindowFrames[model.id] = frame
@@ -203,6 +213,64 @@ extension AppCoordinator {
       guard !Task.isCancelled else { return }
       saveState()
     }
+  }
+}
+
+// MARK: - Rex tabs
+
+extension AppCoordinator: RemoteTabHandling {
+  /// Rex セッションを新しいタブで開く。`layout` はピッカーが読んだサーバーのレイアウト。
+  func openRexSession(_ remote: RemotePaneReference, layout: RexWindowLayout?, in model: WindowModel) {
+    let session = model.addRemoteSession(remote, layout: layout)
+    startController(for: session)
+  }
+
+  /// 復元されたタブのうち Rex のものを接続する。セッションが無ければタブは静かに閉じる。
+  func startRemoteTabs(in model: WindowModel) {
+    for session in model.sessions where session.remote != nil {
+      startController(for: session)
+    }
+  }
+
+  private func startController(for session: TerminalSession) {
+    guard rexControllers[session.id] == nil, let remote = session.remote else { return }
+    let controller = RexTabController(tabID: session.id, remote: remote)
+    controller.onLayout = { [weak self] tabID, layout in
+      self?.windowModel(containingSession: tabID)?.applyRemoteLayout(layout, for: tabID)
+    }
+    controller.onEnded = { [weak self] tabID in
+      self?.windowModel(containingSession: tabID)?.closeSession(tabID)
+    }
+    rexControllers[session.id] = controller
+    controller.start()
+  }
+
+  func remoteTabClosed(_ tab: UUID) {
+    rexControllers.removeValue(forKey: tab)?.stop()
+  }
+
+  func remoteSplit(tab: UUID, leaf: UUID, direction: SplitNode.Direction, placeNewAfter: Bool) {
+    rexControllers[tab]?.split(leaf: leaf, direction: direction, placeNewAfter: placeNewAfter)
+  }
+
+  func remoteMoveFocus(tab: UUID, from leaf: UUID, move: RemoteFocusMove) {
+    rexControllers[tab]?.moveFocus(from: leaf, move: move)
+  }
+
+  func remoteFocus(tab: UUID, leaf: UUID) {
+    rexControllers[tab]?.focus(leaf: leaf)
+  }
+
+  func remoteClose(tab: UUID, leaf: UUID) {
+    rexControllers[tab]?.close(leaf: leaf)
+  }
+
+  func remoteToggleZoom(tab: UUID, leaf: UUID) {
+    rexControllers[tab]?.toggleZoom(leaf: leaf)
+  }
+
+  func remoteSetRatio(tab: UUID, split: SplitNode.Split, ratio: CGFloat) {
+    rexControllers[tab]?.setRatio(split: split, ratio: ratio)
   }
 }
 

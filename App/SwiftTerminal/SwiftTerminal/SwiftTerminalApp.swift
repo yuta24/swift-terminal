@@ -79,15 +79,6 @@ import UserNotifications
         }
         .keyboardShortcut("t", modifiers: .command)
 
-        Button("Open Rex Session…") {
-          let model = focusedWindowModel
-          Task { @MainActor in
-            if let remote = await RexSessionPicker.pick() { model?.addRemoteSession(remote) }
-          }
-        }
-        .keyboardShortcut("o", modifiers: [.command, .shift])
-        .disabled(focusedWindowModel == nil)
-
         Button("Close Tab") {
           if let model = focusedWindowModel,
              let sessionID = model.selectedSessionID {
@@ -168,6 +159,7 @@ import UserNotifications
         }
         .keyboardShortcut(.downArrow, modifiers: [.command, .option])
       }
+      RexCommands(coordinator: coordinator)
       CommandGroup(replacing: .pasteboard) {
         Button("Copy") {
           NSApp.sendAction(#selector(TerminalView.copy(_:)), to: nil, from: nil)

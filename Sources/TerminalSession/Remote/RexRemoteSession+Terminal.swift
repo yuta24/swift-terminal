@@ -239,7 +239,7 @@ extension RexRemoteSession {
     do {
       let result = try await control.call("session.own_block", payload)
       let owner = result["blocks"]?.array?.first?["owner"]?.string
-      let me = await control.welcome?.clientID
+      let me = link.clientID
       queue.async {
         self.messageCounts[owner != nil && owner == me ? "owner" : "owner_queued", default: 0] += 1
         self.sentSize = nil

@@ -18,6 +18,10 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
   var showsScrollbar: Bool = true
   /// Rex ブロックを表示するリーフ。新規作成時のみ参照する。
   var remotePanes: [UUID: RemotePaneReference] = [:]
+  /// Rex タブでズーム中のリーフ。レイアウトはそのままに、そのペインだけを全面に描く。
+  var zoomedLeafID: UUID?
+  /// Rex タブのディバイダー操作。設定されている間はローカルのツリーを変えず、サーバーへ送る。
+  var onRemoteRatio: ((SplitNode.Split, CGFloat) -> Void)?
 
   var onSessionClose: ((UUID) -> Void)?
   var onTitleUpdate: ((String, UUID) -> Void)?
@@ -67,11 +71,7 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
       }
     }
 
-    for d in dividers {
-      d.removeFromSuperview()
-    }
-    dividers.removeAll()
-    layoutNode(node, in: bounds)
+    relayout()
     updateFocus(focusedID)
   }
 
@@ -162,13 +162,29 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
 
   override func resizeSubviews(withOldSize oldSize: NSSize) {
     super.resizeSubviews(withOldSize: oldSize)
-    guard let node = currentNode else { return }
+    relayout()
+    refreshFocusBorder()
+  }
+
+  /// Draws the tree, or only the zoomed pane (Rex) over the whole area.
+  private func relayout() {
     for d in dividers {
       d.removeFromSuperview()
     }
     dividers.removeAll()
+    guard let node = currentNode else { return }
+    if let zoomed = zoomedLeafID, let view = scrollableViews[zoomed] {
+      for (id, other) in scrollableViews {
+        other.isHidden = id != zoomed
+      }
+      view.frame = bounds
+      if view.superview !== self { addSubview(view) }
+      return
+    }
+    for view in scrollableViews.values {
+      view.isHidden = false
+    }
     layoutNode(node, in: bounds)
-    refreshFocusBorder()
   }
 
   // MARK: - Dividers
@@ -209,6 +225,10 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
   }
 
   private func handleRatioChange(_ newRatio: CGFloat, split: SplitNode.Split) {
+    if let onRemoteRatio {
+      onRemoteRatio(split, newRatio)
+      return
+    }
     guard var node = currentNode else { return }
     let leftIDs = split.left.allLeafIDs
     if let firstID = leftIDs.first {

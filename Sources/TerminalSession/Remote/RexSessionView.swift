@@ -78,9 +78,10 @@ public struct RexSessionView: Sendable, Equatable {
   }
 
   /// The requested terminal block, else the active window's focused terminal, else the first one.
-  public func preferredTerminalBlock(id: String?) -> Block? {
+  public func preferredTerminalBlock(id: String?, exact: Bool = false) -> Block? {
     let terminals = terminalBlocks
     if let id, let match = terminals.first(where: { $0.blockID == id }) { return match }
+    if exact, id != nil { return nil }
     if let focused = activeWindow?.focusedBlockID, let match = terminals.first(where: { $0.blockID == focused }) {
       return match
     }

@@ -9,6 +9,10 @@ final class RexLocked<Value>: @unchecked Sendable {
     stored = value
   }
 
+  func withLock<Result>(_ body: (inout Value) -> Result) -> Result {
+    lock.withLock { body(&stored) }
+  }
+
   var value: Value {
     get { lock.withLock { stored } }
     set { lock.withLock { stored = newValue } }

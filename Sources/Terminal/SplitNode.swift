@@ -236,11 +236,11 @@ extension SplitNode {
 
 // MARK: - Codable
 
-extension SplitNode.Direction: Codable, Sendable {}
+extension SplitNode.Direction: Codable, Sendable, Equatable {}
 
-extension SplitNode.Split: Codable, Sendable {}
+extension SplitNode.Split: Codable, Sendable, Equatable {}
 
-extension SplitNode: Codable, Sendable {
+extension SplitNode: Codable, Sendable, Equatable {
   private enum CodingKeys: String, CodingKey {
     case type, id, split
   }

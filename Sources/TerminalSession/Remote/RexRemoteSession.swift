@@ -5,11 +5,15 @@ public struct RexTarget: Sendable {
   public var sessionID: String?
   public var sessionLabel: String?
   public var blockID: String?
+  /// With `blockID`: fail instead of falling back to another terminal block.
+  public var exactBlock: Bool
 
-  public init(sessionID: String? = nil, sessionLabel: String? = nil, blockID: String? = nil) {
+  public init(sessionID: String? = nil, sessionLabel: String? = nil, blockID: String? = nil,
+              exactBlock: Bool = false) {
     self.sessionID = sessionID
     self.sessionLabel = sessionLabel
     self.blockID = blockID
+    self.exactBlock = exactBlock
   }
 }
 
@@ -23,16 +27,19 @@ public struct RexAttachment: Sendable {
   public var apiRevision: Int
 }
 
-/// One pane of a Rex session shown in a local Ghostty terminal: control connection for
-/// attach/keys, data connection for the snapshot and live PTY bytes.
+/// One pane of a Rex session shown in a local Ghostty terminal: its own data connection for the
+/// snapshot and live PTY bytes, on the session's shared control connection (`RexSessionLink`).
 ///
-/// Conforms to `TerminalSessionProtocol` in `RexRemoteSession+Terminal.swift`; control events
-/// keep `view` current in `RexRemoteSession+Events.swift`. The mirror's `write` hook forwards only
-/// encoder output: the server's own terminal already answers queries (DSR, DA, ...).
+/// Conforms to `TerminalSessionProtocol` in `RexRemoteSession+Terminal.swift`. The mirror's
+/// `write` hook forwards only encoder output: the server's own terminal already answers queries
+/// (DSR, DA, ...).
 public final class RexRemoteSession: @unchecked Sendable {
   let socketPath: String
   private let target: RexTarget
   let clientName: String
+  let link: RexSessionLink
+  fileprivate let linkReleased = RexLocked(false)
+  fileprivate let subscription = RexLocked<Int?>(nil)
   let queue = DispatchQueue(label: "swift-terminal.rex.session")
   // Confined to `queue`.
   var screen: VTScreen?
@@ -42,8 +49,6 @@ public final class RexRemoteSession: @unchecked Sendable {
   var closed = false
   var messageCounts = [String: Int]()
   private var childExitCode: Int?
-  var view: RexSessionView?
-  var viewRefresh = RexViewRefreshState()
   let ownership: RexOwnership
   var maxMessageBytes = 65536
   var forwardingInput = false
@@ -56,60 +61,46 @@ public final class RexRemoteSession: @unchecked Sendable {
   /// Bumped on every new connection, so late answers from an old one are ignored.
   var connectionGeneration = 0
   var connectTask: Task<Void, Never>?
-  // Written once during `connect`.
-  private let controlBox = RexLocked<RexControlClient?>(nil)
-  private let dataSocketBox = RexLocked<RexWebSocket?>(nil)
   var pump: Task<Void, Never>?
-  /// Newest control reconnect token (queue-confined). A credential: never log it.
-  var reconnectToken: String?
-  /// The control connection dropped and a reconnect is running (queue-confined).
-  var controlDown = false
+  fileprivate let dataSocketBox = RexLocked<RexWebSocket?>(nil)
 
-  /// Replaced on reconnect.
-  var control: RexControlClient? {
-    get { controlBox.value }
-    set { controlBox.value = newValue }
-  }
-
-  /// Replaced on data RESUME.
-  var dataSocket: RexWebSocket? {
-    get { dataSocketBox.value }
-    set { dataSocketBox.value = newValue }
-  }
-
-  var eventTask: Task<Void, Never>?
   var sessionID = ""
   var blockID = ""
 
+  /// - Parameter link: the session's shared control connection. Without one, the pane makes its
+  ///   own (and closes it with the pane).
   public init(socketPath: String = RexAPI.defaultSocketPath, target: RexTarget = RexTarget(),
-              clientName: String = "swift-terminal", ownership: RexOwnership = .observe) {
+              clientName: String = "swift-terminal", ownership: RexOwnership = .observe,
+              link: RexSessionLink? = nil) {
     self.socketPath = socketPath
     self.ownership = ownership
     self.target = target
     self.clientName = clientName
+    if let link {
+      self.link = link
+    } else {
+      self.link = RexSessionLink(
+        socketPath: socketPath, sessionID: target.sessionID, sessionLabel: target.sessionLabel,
+        clientName: clientName
+      )
+      self.link.retain()
+    }
   }
 
   deinit {
     pump?.cancel()
-    eventTask?.cancel()
+    releaseLink()
   }
 
   // swiftlint:disable:next function_body_length
   public func connect(receive: @escaping @Sendable (SessionEvent) -> Void = { _ in }) async throws -> RexAttachment {
     queue.sync { self.receive = receive }
-    var info = RexControlClient.ClientInfo()
-    info.name = clientName
-    let control = try await RexControlClient.connect(socketPath: socketPath, client: info)
-    self.control = control
-    let token = await control.welcome?.reconnectToken
-    queue.sync { reconnectToken = token }
     do {
-      let sessionID = try await resolveSession(control)
-      let attach = try await control.call("session.attach", .object(["session_id": .string(sessionID)]))
-      guard let viewJSON = attach["view"] else { throw RexError.protocolViolation("session.attach without a view") }
-      let view = RexSessionView(json: viewJSON)
-      guard let block = view.preferredTerminalBlock(id: target.blockID) else {
-        throw RexError.notFound("terminal block in session \(sessionID)")
+      let attached = try await link.connect()
+      let view = link.view ?? attached
+      guard let sessionID = link.sessionID, let control = link.control,
+            let block = view.preferredTerminalBlock(id: target.blockID, exact: target.exactBlock) else {
+        throw RexError.notFound("terminal block in session \(link.sessionID ?? "?")")
       }
       self.sessionID = sessionID
       blockID = block.blockID
@@ -138,16 +129,16 @@ public final class RexRemoteSession: @unchecked Sendable {
 
       let restored = try await Self.restore(from: bytes)
       let screen = try VTScreen(adopting: restored.handle)
-      let attachment = await RexAttachment(
+      let attachment = RexAttachment(
         sessionID: sessionID,
         sessionLabel: view.label ?? "",
         blockID: block.blockID,
         blockLabel: block.label,
         columns: screen.columns,
         rows: screen.rowCount,
-        apiRevision: control.welcome?.apiRevision ?? 0
+        apiRevision: link.apiRevision
       )
-      let maxBytes = await control.welcome?.maxMessageBytes ?? 65536
+      let maxBytes = link.maxMessageBytes
       queue.sync {
         screen.receive = { [weak self] event in self?.receive?(event) }
         screen.write = { [weak self] data in self?.forward(data) }
@@ -158,11 +149,13 @@ public final class RexRemoteSession: @unchecked Sendable {
         if !self.appColors.isEmpty { screen.configureColors(self.mergedColors()) }
         self.screen = screen
         self.filter = RexStreamFilter(nonce: welcome.nonce)
-        self.view = view
         self.maxMessageBytes = maxBytes
         self.connectionGeneration += 1
       }
-      startEvents(control)
+      subscription.value = link.subscribe { [weak self] event in
+        guard let self else { return }
+        queue.async { self.handleLink(event) }
+      }
       bytes.goLive(consumed: restored.consumedBytes, onData: { [weak self] chunk in
         guard let self else { return }
         queue.async { self.ingest(chunk) }
@@ -187,6 +180,7 @@ public final class RexRemoteSession: @unchecked Sendable {
     queue.sync {
       var counts = messageCounts
       if let childExitCode { counts["exit_code"] = childExitCode }
+      counts.merge(link.diagnostics()) { pane, _ in pane }
       if writes.droppedBytes > 0 { counts["dropped_input_bytes"] = writes.droppedBytes }
       return counts
     }
@@ -236,21 +230,24 @@ public final class RexRemoteSession: @unchecked Sendable {
   /// reconnects (control token, data RESUME). For tests and diagnostics.
   public func simulateConnectionDrop() {
     dataSocket?.drop()
-    control?.dropConnection()
+    link.dropControl()
+  }
+
+  /// The newest `session.view` seen by the shared link.
+  public func currentView() -> RexSessionView? {
+    link.view
   }
 
   public func close() {
     connectTask?.cancel()
     pump?.cancel()
-    eventTask?.cancel()
     dataSocket?.close()
-    if let control {
-      // Leave the session and block running; only give up the claim and the connection.
-      let release = releasePayload()
-      Task {
-        if let release { _ = try? await control.call("session.disown_block", release) }
-        await control.close()
-      }
+    // Leave the session and block running; only give up the claim and this pane's count on the link.
+    let release = releasePayload()
+    let link = link
+    Task { [weak self] in
+      if let release { _ = try? await link.call("session.disown_block", release) }
+      self?.releaseLink()
     }
     queue.async {
       self.closed = true
@@ -260,28 +257,39 @@ public final class RexRemoteSession: @unchecked Sendable {
 }
 
 extension RexRemoteSession {
+  /// The session's current control connection (replaced on reconnect).
+  var control: RexControlClient? {
+    link.control
+  }
+
+  var controlDown: Bool {
+    link.isDown
+  }
+
+  /// Replaced on data RESUME.
+  var dataSocket: RexWebSocket? {
+    get { dataSocketBox.value }
+    set { dataSocketBox.value = newValue }
+  }
+
+  /// Gives back this pane's count on the link, once.
+  private func releaseLink() {
+    let first = linkReleased.withLock { released -> Bool in
+      defer { released = true }
+      return !released
+    }
+    if first {
+      if let token = subscription.value { link.unsubscribe(token) }
+      link.release()
+    }
+  }
+
   private static func restore(from bytes: RexByteQueue) async throws -> RestoredTerminal {
     try await withCheckedThrowingContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async {
         continuation.resume(with: Result { try RexSnapshot.restore(from: bytes) })
       }
     }
-  }
-
-  // MARK: - Session discovery
-
-  private func resolveSession(_ control: RexControlClient) async throws -> String {
-    if let id = target.sessionID { return id }
-    let list = try await control.call("session.list")
-    let sessions = list["sessions"]?.array ?? []
-    let match = sessions.first { session in
-      guard let label = target.sessionLabel else { return true }
-      return session["label"]?.string == label || session["session_id"]?.string?.hasSuffix(label) == true
-    }
-    guard let id = match?["session_id"]?.string else {
-      throw RexError.notFound(target.sessionLabel.map { "session \($0)" } ?? "any session")
-    }
-    return id
   }
 
   // MARK: - Queue-confined stream handling

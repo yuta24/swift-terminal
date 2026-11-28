@@ -216,10 +216,14 @@ public class TerminalView: NSView {
 extension TerminalView {
   private func makeSession() -> any TerminalSessionProtocol {
     if let remotePane {
+      // All panes of a Rex session share one control connection; this pane adds its data stream.
+      let link = RexLinkRegistry.shared.link(sessionID: remotePane.sessionID)
       return RexRemoteSession(
-        target: RexTarget(sessionID: remotePane.sessionID, blockID: remotePane.blockID),
+        target: RexTarget(sessionID: remotePane.sessionID, blockID: remotePane.blockID,
+                          exactBlock: remotePane.blockID != nil),
         clientName: "swift-terminal",
-        ownership: .request
+        ownership: .request,
+        link: link
       )
     }
     let settings = GhosttyApp.shared

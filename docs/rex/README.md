@@ -111,9 +111,27 @@ a Unix endpoint.
 ## In the app
 
 File > Open Rex Session… (Shift-Cmd-O) lists `session.list` in a small alert and opens the chosen
-session's focused terminal block in a new tab with ownership `request`. Rex tabs are stored in the
-session snapshot (`TerminalSession.remote`), so with "restore session" on they re-attach at launch.
-Splitting a Rex tab adds local panes.
+session in a new tab. The tab shows every pane of the session's active window: the server's tiled
+layout tree (`session.view` → window → first tiled layer → `layout`) is converted by `RexWindowLayout`
+into the app's `SplitNode` (leaf id = the block's UUID, ratio clamped to 0.02…0.98).
+
+- One control connection per session (`RexSessionLink`, shared through `RexLinkRegistry`); each pane is
+  a `RexRemoteSession` that adds only its own data stream. Ownership stays `request`.
+- The app never changes a Rex layout locally. Split right/down, close pane, focus (by pane, direction,
+  next/previous) and divider drags are sent to the server (`session.new_split`, `block.close`,
+  `session.focus_block` / `focus_direction` / `focus_next_pane`, `session.resize_pane`), and the tab
+  redraws from the `session_view_changed` → `session.view` it gets back. Coalesced: one ratio request
+  in flight per tab.
+- Zoom: Window > Toggle Pane Zoom (Rex) (Shift-Cmd-Return) calls `session.zoom_block`. A zoomed tab
+  draws only the zoomed pane; the tree is unchanged.
+- Focus follows the server's `focused_block_id`; clicking a pane focuses it on the server.
+- Rex tabs are stored in the session snapshot and re-attach at launch ("restore session"). If the
+  session is gone (`session_not_found`/404 on attach, `session_destroyed`, or no tiled layout left) the
+  tab closes silently.
+
+Limits: floating layers are not drawn (`floatingBlockCount` is recorded); only the active window of a
+session is shown; a non-terminal block shows a "terminal block not found" error pane; a new split has no
+cwd inheritance; moving a Rex tab to another window re-applies the layout but is lightly tested.
 
 ## Trying it
 
@@ -123,8 +141,9 @@ xcrun swift run RexProbe --session <label|id>    # attach read-only (observe), p
 xcrun swift run RexProbe --type-test             # throwaway session, destroyed at the end:
                                                  # client.key typing; then as owner (take): resize,
                                                  # send, paste, 300000-byte chunked write, search,
-                                                 # and a drop of both connections (resume, no double write)
-REX_INTEGRATION=1 ./scripts/test.sh RexLiveServerTests   # opt-in read-only live tests
+                                                 # and a drop of both connections (resume, no double write); then a layout phase:
+                                                 # split, shared link, divider, zoom, focus, close
+REX_INTEGRATION=1 ./scripts/test.sh RexLiveServerTests   # opt-in live tests (the layout test uses its own temporary session)
 ```
 
 Attaching registers swift-terminal as a client of the session (Rex shows it in `client.list`). Nothing
@@ -137,8 +156,7 @@ logs reconnect tokens or data tickets.
   pane reports the error.
 - Close codes 1013 (`data reconnect required`) and REJECT on RESUME are not restarted either; they
   are reported.
-- Layout: one block per tab. The session's windows and splits (`RexSessionView`) are modelled but
-  not drawn.
+- Layout: floating layers and windows other than the active one are not drawn.
 - Prompts are declined (`not_supported`); there is no UI for them.
 - Selection autoscroll ticks (the local session's 16 ms timer) are not driven for Rex panes.
 - Remote transports: `--extra-listen` HTTP, SSH, Tailscale (needs Yu's decision on enabling a listener).

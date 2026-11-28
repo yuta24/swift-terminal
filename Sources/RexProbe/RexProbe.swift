@@ -87,6 +87,7 @@ struct RexProbe {
       session.close()
       if frame == nil { failure = RexError.protocolViolation("type test failed") }
       if failure == nil { try await terminalTest(socket: socket, sessionID: sessionID) }
+      if failure == nil { try await layoutTest(socket: socket, sessionID: sessionID) }
     } catch {
       failure = error
     }
