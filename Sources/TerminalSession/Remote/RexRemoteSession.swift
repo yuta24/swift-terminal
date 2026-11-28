@@ -27,34 +27,32 @@ public struct RexAttachment: Sendable {
 /// attach/keys, data connection for the snapshot and live PTY bytes.
 ///
 /// Proof of concept: it does not yet conform to `TerminalSessionProtocol`, resume dropped data
-/// connections, or claim block ownership. The restored `VTScreen` has no `write` hook on
+/// connections, or claim block ownership. Control events keep `view` current (see
+/// `RexRemoteSession+Events.swift`). The restored `VTScreen` has no `write` hook on
 /// purpose: the Rex server's own terminal already answers queries (DSR, DA, ...), so a
 /// client reply would be a duplicate.
 public final class RexRemoteSession: @unchecked Sendable {
-  private struct BlockInfo {
-    var id: String
-    var label: String?
-    var focused: Bool
-  }
-
   private let socketPath: String
   private let target: RexTarget
   private let clientName: String
-  private let queue = DispatchQueue(label: "swift-terminal.rex.session")
+  let queue = DispatchQueue(label: "swift-terminal.rex.session")
   // Confined to `queue`.
   private var screen: VTScreen?
   private var filter: RexStreamFilter?
-  private var receive: (@Sendable (SessionEvent) -> Void)?
+  var receive: (@Sendable (SessionEvent) -> Void)?
   private var framePending = false
-  private var closed = false
-  private var messageCounts = [String: Int]()
+  var closed = false
+  var messageCounts = [String: Int]()
   private var childExitCode: Int?
+  var view: RexSessionView?
+  var viewRefresh = RexViewRefreshState()
   // Written once during `connect`.
-  private var control: RexControlClient?
+  var control: RexControlClient?
   private var dataSocket: RexWebSocket?
   private var pump: Task<Void, Never>?
-  private var sessionID = ""
-  private var blockID = ""
+  var eventTask: Task<Void, Never>?
+  var sessionID = ""
+  var blockID = ""
 
   public init(socketPath: String = RexAPI.defaultSocketPath, target: RexTarget = RexTarget(),
               clientName: String = "swift-terminal") {
@@ -65,6 +63,7 @@ public final class RexRemoteSession: @unchecked Sendable {
 
   deinit {
     pump?.cancel()
+    eventTask?.cancel()
   }
 
   // swiftlint:disable:next function_body_length
@@ -77,19 +76,18 @@ public final class RexRemoteSession: @unchecked Sendable {
     do {
       let sessionID = try await resolveSession(control)
       let attach = try await control.call("session.attach", .object(["session_id": .string(sessionID)]))
-      guard let view = attach["view"] else { throw RexError.protocolViolation("session.attach without a view") }
-      let blocks = Self.terminalBlocks(in: view)
-      guard let block = blocks.first(where: { $0.id == target.blockID })
-        ?? blocks.first(where: \.focused) ?? blocks.first else {
+      guard let viewJSON = attach["view"] else { throw RexError.protocolViolation("session.attach without a view") }
+      let view = RexSessionView(json: viewJSON)
+      guard let block = view.preferredTerminalBlock(id: target.blockID) else {
         throw RexError.notFound("terminal block in session \(sessionID)")
       }
       self.sessionID = sessionID
-      blockID = block.id
+      blockID = block.blockID
 
       // The ticket is a one-time credential: it is never logged or stored.
       let ticket = try await control.call("data.connect", .object([
         "session_id": .string(sessionID),
-        "block_id": .string(block.id),
+        "block_id": .string(block.blockID),
         "data_ref_id": .string("terminal"),
         "subprotocol": .string(RexAPI.dataSubprotocol)
       ]))
@@ -131,8 +129,8 @@ public final class RexRemoteSession: @unchecked Sendable {
       let screen = try VTScreen(adopting: restored.handle)
       let attachment = await RexAttachment(
         sessionID: sessionID,
-        sessionLabel: view["label"]?.string ?? "",
-        blockID: block.id,
+        sessionLabel: view.label ?? "",
+        blockID: block.blockID,
         blockLabel: block.label,
         columns: screen.columns,
         rows: screen.rowCount,
@@ -141,7 +139,9 @@ public final class RexRemoteSession: @unchecked Sendable {
       queue.sync {
         self.screen = screen
         self.filter = RexStreamFilter(nonce: welcome.nonce)
+        self.view = view
       }
+      startEvents(control)
       bytes.goLive(consumed: restored.consumedBytes, onData: { [weak self] chunk in
         guard let self else { return }
         queue.async { self.ingest(chunk) }
@@ -212,6 +212,7 @@ public final class RexRemoteSession: @unchecked Sendable {
 
   public func close() {
     pump?.cancel()
+    eventTask?.cancel()
     dataSocket?.close()
     if let control { Task { await control.close() } }
     queue.async {
@@ -244,24 +245,6 @@ extension RexRemoteSession {
       throw RexError.notFound(target.sessionLabel.map { "session \($0)" } ?? "any session")
     }
     return id
-  }
-
-  private static func terminalBlocks(in view: JSONValue) -> [BlockInfo] {
-    var result = [BlockInfo]()
-    let active = view["active_window_id"]?.string
-    for window in view["windows"]?.array ?? [] {
-      let focusedID = window["focused_block_id"]?.string
-      let isActive = window["window_id"]?.string == active
-      for layer in window["layers"]?.array ?? [] {
-        for block in layer["blocks"]?.array ?? [] {
-          guard block["creator_name"]?.string == RexAPI.terminalCreator, let id = block["block_id"]?.string else {
-            continue
-          }
-          result.append(BlockInfo(id: id, label: block["label"]?.string, focused: isActive && id == focusedID))
-        }
-      }
-    }
-    return result
   }
 
   // MARK: - Queue-confined stream handling

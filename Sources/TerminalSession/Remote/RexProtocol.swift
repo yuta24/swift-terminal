@@ -4,9 +4,11 @@ public enum RexAPI {
   public static let controlSubprotocol = "rex.control.v1"
   public static let dataSubprotocol = "rex.data.terminal.v1"
   public static let terminalCreator = "com.superlogical.terminal"
-  /// Control API revision this client was written against (docs/rex/llms-rev12.txt).
-  /// The server translates to this revision, so newer servers keep working.
-  public static let revision = 12
+  /// Control API revision this client was written against (docs/rex/llms-rev24.txt).
+  /// Older servers negotiate down to `minimumRevision`; newer ones translate to this one.
+  public static let revision = 24
+  /// Oldest revision this client still understands; the server picks the newest common one.
+  public static let minimumRevision = 12
   /// The socket the Rex Mac app's bundled server listens on.
   public static var defaultSocketPath: String {
     FileManager.default.homeDirectoryForCurrentUser.path + "/Library/Application Support/rex/server.sock"

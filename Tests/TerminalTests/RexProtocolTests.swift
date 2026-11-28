@@ -267,10 +267,26 @@ struct RexLiveServerTests {
     )
     let attachment = try await session.connect()
     defer { session.close() }
-    #expect(attachment.apiRevision >= 12)
+    #expect((RexAPI.minimumRevision ... RexAPI.revision).contains(attachment.apiRevision))
     #expect(attachment.columns > 0 && attachment.rows > 0)
+    let view = try #require(session.currentView())
+    #expect(view.sessionID == attachment.sessionID)
+    #expect(view.block(attachment.blockID)?.isTerminal == true)
     let frame = try #require(session.currentFrame())
     #expect(frame.rows.count == attachment.rows)
     #expect(frame.columns == attachment.columns)
+  }
+
+  /// A client pinned to revision 12 still negotiates and gets answers (pre-event_dropped servers).
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["REX_INTEGRATION"] == "1"))
+  func revision12StillNegotiates() async throws {
+    let environment = ProcessInfo.processInfo.environment
+    let control = try await RexControlClient.connect(
+      socketPath: environment["REX_SOCKET"] ?? RexAPI.defaultSocketPath, apiRevision: 12
+    )
+    defer { Task { await control.close() } }
+    #expect(await control.apiRevision == 12)
+    let list = try await control.call("session.list")
+    #expect(list["sessions"]?.array != nil)
   }
 }

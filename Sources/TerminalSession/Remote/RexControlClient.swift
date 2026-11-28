@@ -10,60 +10,62 @@ public actor RexControlClient {
     public init() {}
   }
 
-  public struct Event: Sendable {
-    public var seq: Int
-    public var payload: JSONValue
+  /// What to do with `client_prompt_requested` (revision 24+).
+  public enum PromptPolicy: Sendable {
+    /// Reply `not_supported` at once, so the server asks another app or gives up.
+    case decline
+    /// Only deliver the event; the caller must reply with `client.reply`.
+    case deliver
   }
 
-  nonisolated public let events: AsyncStream<Event>
-  private let eventContinuation: AsyncStream<Event>.Continuation
+  nonisolated public let events: AsyncStream<RexControlEvent>
+  private let eventContinuation: AsyncStream<RexControlEvent>.Continuation
   private let socket: RexWebSocket
+  private let promptPolicy: PromptPolicy
+  private var sequencer = RexEventSequencer()
   private var nextRequestID = 1
   private var pending = [String: CheckedContinuation<JSONValue, Error>]()
   private var welcomeResult: Result<RexWelcome, Error>?
   private var welcomeWaiter: CheckedContinuation<RexWelcome, Error>?
   private var readTask: Task<Void, Never>?
   private var closedError: Error?
-
   private var currentWelcome: RexWelcome?
 
   public var welcome: RexWelcome? {
     currentWelcome
   }
 
-  private init(socket: RexWebSocket) {
+  /// Negotiated API revision (0 before welcome).
+  public var apiRevision: Int {
+    currentWelcome?.apiRevision ?? 0
+  }
+
+  private init(socket: RexWebSocket, promptPolicy: PromptPolicy) {
     self.socket = socket
-    let pair = AsyncStream<Event>.makeStream()
+    self.promptPolicy = promptPolicy
+    let pair = AsyncStream<RexControlEvent>.makeStream()
     events = pair.stream
     eventContinuation = pair.continuation
   }
 
+  /// - Parameter reconnectToken: the newest token from an earlier welcome, to get the same client back.
   public static func connect(
     socketPath: String = RexAPI.defaultSocketPath,
     client: ClientInfo = ClientInfo(),
+    reconnectToken: String? = nil,
+    promptPolicy: PromptPolicy = .decline,
+    apiRevision: Int = RexAPI.revision,
     timeout: TimeInterval = 5
   ) async throws -> RexControlClient {
     let socket = RexWebSocket(
       socketPath: socketPath, resource: "/api/control", subprotocol: RexAPI.controlSubprotocol
     )
-    let control = RexControlClient(socket: socket)
+    let control = RexControlClient(socket: socket, promptPolicy: promptPolicy)
     do {
+      let hello = try helloText(client: client, reconnectToken: reconnectToken, apiRevision: apiRevision)
       try await socket.connect(timeout: timeout)
       await control.startReading()
-      let hello = JSONValue.object([
-        "type": .string("hello"),
-        "api_revision": .int(RexAPI.revision),
-        "api_min_revision": .int(RexAPI.revision),
-        "client": .object([
-          "kind": .string(client.kind),
-          "platform": .string(client.platform),
-          "name": .string(client.name),
-          "version": .string(client.version)
-        ])
-      ])
-      let data = try hello.serialized()
-      guard data.count < 512 else { throw RexError.protocolViolation("hello is 512 bytes or more") }
-      socket.sendText(Self.text(data))
+      socket.sendText(hello)
       _ = try await control.waitForWelcome(timeout: timeout)
     } catch {
       socket.close()
@@ -87,7 +89,7 @@ public actor RexControlClient {
     }
   }
 
-  private static func text(_ data: Data) -> String {
+  static func text(_ data: Data) -> String {
     String(bytes: data, encoding: .utf8) ?? ""
   }
 
@@ -135,38 +137,70 @@ public actor RexControlClient {
     case let .text(text):
       guard let json = try? JSONValue.parse(Data(text.utf8)), let type = json["type"]?.string else { return }
       switch type {
-      case "welcome":
-        do {
-          let parsed = try RexWelcome.parse(json)
-          currentWelcome = parsed
-          welcomeResult = .success(parsed)
-          welcomeWaiter?.resume(returning: parsed)
-          welcomeWaiter = nil
-        } catch {
-          failWelcome(error)
-        }
-      case "response":
-        guard let id = json["id"]?.string, let continuation = pending.removeValue(forKey: id) else { return }
-        if let failure = json["error"], failure != .null {
-          continuation.resume(throwing: RexError.remote(
-            code: failure["code"]?.string ?? "internal",
-            status: failure["status"]?.int ?? 500,
-            message: failure["message"]?.string ?? ""
-          ))
-        } else {
-          continuation.resume(returning: json["payload"] ?? .null)
-        }
-      case "event":
-        if let seq = json["seq"]?.int, let payload = json["payload"] {
-          eventContinuation.yield(Event(seq: seq, payload: payload))
-        }
-      default:
-        break
+      case "welcome": handleWelcome(json)
+      case "response": handleResponse(json)
+      case "event": handleEvent(json)
+      default: break
       }
     case .binary:
       finish(RexError.protocolViolation("binary message on the control connection"))
     default:
       break
+    }
+  }
+
+  private func handleWelcome(_ json: JSONValue) {
+    do {
+      let parsed = try RexWelcome.parse(json)
+      currentWelcome = parsed
+      welcomeResult = .success(parsed)
+      welcomeWaiter?.resume(returning: parsed)
+      welcomeWaiter = nil
+    } catch {
+      failWelcome(error)
+    }
+  }
+
+  private func handleResponse(_ json: JSONValue) {
+    guard let id = json["id"]?.string, let continuation = pending.removeValue(forKey: id) else { return }
+    if let failure = json["error"], failure != .null {
+      continuation.resume(throwing: RexError.remote(
+        code: failure["code"]?.string ?? "internal",
+        status: failure["status"]?.int ?? 500,
+        message: failure["message"]?.string ?? ""
+      ))
+    } else {
+      continuation.resume(returning: json["payload"] ?? .null)
+    }
+  }
+
+  private func handleEvent(_ json: JSONValue) {
+    guard let seq = json["seq"]?.int, let payload = json["payload"] else { return }
+    switch sequencer.accept(seq) {
+    case .stale:
+      return
+    case let .gap(expected):
+      eventContinuation.yield(.gap(expected: expected, received: seq))
+    case .next:
+      break
+    }
+    guard let event = RexControlEvent.parse(payload) else { return }
+    if case let .promptRequested(prompt) = event, promptPolicy == .decline {
+      declinePrompt(prompt.callID)
+    }
+    eventContinuation.yield(event)
+  }
+
+  private func declinePrompt(_ callID: String) {
+    let reply = JSONValue.object([
+      "call_id": .string(callID),
+      "error": .object([
+        "code": .string("not_supported"),
+        "message": .string("swift-terminal cannot show prompts yet")
+      ])
+    ])
+    Task { [weak self] in
+      _ = try? await self?.call("client.reply", reply)
     }
   }
 
@@ -179,5 +213,28 @@ public actor RexControlClient {
     }
     pending.removeAll()
     eventContinuation.finish()
+  }
+}
+
+extension RexControlClient {
+  /// The hello message. It must stay under 512 bytes. `apiRevision` below `RexAPI.revision` is
+  /// for tests that pin an older revision.
+  static func helloText(client: ClientInfo, reconnectToken: String?,
+                        apiRevision: Int = RexAPI.revision) throws -> String {
+    var hello: [String: JSONValue] = [
+      "type": .string("hello"),
+      "api_revision": .int(apiRevision),
+      "api_min_revision": .int(min(RexAPI.minimumRevision, apiRevision)),
+      "client": .object([
+        "kind": .string(client.kind),
+        "platform": .string(client.platform),
+        "name": .string(String(client.name.prefix(64))),
+        "version": .string(String(client.version.prefix(64)))
+      ])
+    ]
+    if let reconnectToken { hello["reconnect_token"] = .string(reconnectToken) }
+    let data = try JSONValue.object(hello).serialized()
+    guard data.count < 512 else { throw RexError.protocolViolation("hello is 512 bytes or more") }
+    return text(data)
   }
 }
