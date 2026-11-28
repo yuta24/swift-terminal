@@ -25,7 +25,10 @@ struct RexGridSize: Equatable {
 /// answers those itself.
 extension RexRemoteSession: TerminalSessionProtocol {
   /// Connects in the background (once per pane, like `connect`); a failure shows in the pane.
-  nonisolated public func start(receive: @escaping @Sendable (SessionEvent) -> Void) throws {
+  nonisolated public func start(receive: @escaping @Sendable (SessionEvent) -> Void,
+                                clipboard: SessionClipboard) throws {
+    // Never waits: a second start is refused on the actor, and only the first one's clipboard
+    // handler is installed (before the stream opens, so before any request can come).
     enqueue { session in
       do {
         try session.beginConnect(receive: receive)
@@ -33,6 +36,7 @@ extension RexRemoteSession: TerminalSessionProtocol {
         if !session.closed { receive(.error("Rex: \(error)")) }
         return
       }
+      session.clipboard.configure(clipboard)
       session.connectTask = Task { await session.runStart() }
     }
   }
@@ -52,6 +56,10 @@ extension RexRemoteSession: TerminalSessionProtocol {
       session.screen?.configureColors(session.mergedColors())
       session.schedulePublish()
     }
+  }
+
+  nonisolated public func configureClipboard(_ settings: ClipboardSettings) {
+    clipboard.configure(settings)
   }
 
   nonisolated public func paste(_ text: String) {

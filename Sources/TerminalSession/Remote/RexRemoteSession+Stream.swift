@@ -174,6 +174,16 @@ extension RexRemoteSession {
     // The screen calls these synchronously from its own methods, which run on the actor.
     screen.receive = { [weak self] event in self?.assumeIsolated { $0.receive?(event) } }
     screen.write = { [weak self] data in self?.assumeIsolated { $0.forward(data) } }
+    // The mirror's reply would be dropped and never reach the program (the server's terminal
+    // answers it), so the mirror takes no reads. Writes still reach this Mac's clipboard.
+    screen.clipboard = clipboard
+    screen.deliverConfirmedClipboard = { [weak self] text in
+      self?.enqueue { session in
+        guard !session.closed else { return }
+        session.receive?(.clipboard(text))
+      }
+    }
+    screen.setAnswersClipboardReads(false)
     if let size = requestedSize {
       screen.resize(columns: screen.columns, rows: screen.rowCount,
                     cellWidth: size.cellWidth, cellHeight: size.cellHeight)

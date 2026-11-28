@@ -33,8 +33,23 @@ foreground/background/cursor/palette colors, and commands. Shell integration is
 automatic for zsh, bash and fish; OSC 7 local CWD and OSC 133 command marks feed
 the app's existing callbacks.
 
-Known gaps: arbitrary Ghostty config/keybindings, OSC 52/5522 program clipboard
-access, Kitty/sixel image rendering, OSC 8 hyperlink metadata, advanced underline
+Programs can use the clipboard with OSC 52 (for example tmux or Neovim copying
+over ssh). As in Ghostty, `clipboard-write` defaults to `allow` and
+`clipboard-read` to `ask`; both take `allow`, `ask` or `deny` in the Ghostty
+config file. Asking shows a sheet on the pane's window. A read waits for the
+answer (denied after 60 seconds, or when the pane closes); a write does not
+stop the output, copies once allowed, and a newer write from the same pane
+replaces a question still open. Only the focused pane is asked (its window
+is key and the pane has the keyboard focus); other panes, visible or not, are
+denied without a question, and a question ends when the focus moves away, the
+pane is hidden or occluded, or it leaves its window. A settings reload that makes the policy
+stricter denies questions already open. A theme sets colors only, never the
+clipboard policy. Only the
+standard clipboard is used. Rex panes copy to this Mac's clipboard but do not
+answer reads, since the reply would not reach the program.
+
+Known gaps: arbitrary Ghostty config/keybindings, OSC 5522 (Kitty clipboard)
+permission grants, Kitty/sixel image rendering, OSC 8 hyperlink metadata, advanced underline
 styles, and automatic elvish/nushell injection. Search currently
 highlights the selected match and runs on the session queue. See the
 [migration report and PR description](docs/libghostty-vt-migration.md) for

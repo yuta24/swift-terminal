@@ -2,12 +2,15 @@ import CTerminalPTY
 import Darwin
 import Foundation
 import GhosttyVt
+import Synchronization
 
 /// Owns the PTY, child lifecycle, and VT state. Every mutable field is confined to queue.
 public final class PTYSession: TerminalSessionProtocol, @unchecked Sendable {
   private let queue = DispatchQueue(label: "swift-terminal.session", qos: .userInteractive)
   private let configuration: SessionConfiguration
   private var screen: VTScreen?
+  /// Thread-safe: `close()` denies a clipboard request the queue is waiting on.
+  private let clipboard = ClipboardGate()
   private var receive: (@Sendable (SessionEvent) -> Void)?
   private var ptyFD: Int32 = -1
   private var child: pid_t = -1
@@ -21,12 +24,17 @@ public final class PTYSession: TerminalSessionProtocol, @unchecked Sendable {
   private var started = false
   private var closed = false
   private var startedAt: UInt64 = 0
+  /// `start` was called (and has not failed) or `close` was: checked before `queue.sync`, so that
+  /// a second `start` throws at once instead of waiting on a queue that may be waiting on the
+  /// caller (a clipboard read the UI answers from main).
+  private let lifecycle = Mutex((started: false, closed: false))
 
   public init(configuration: SessionConfiguration = SessionConfiguration()) {
     self.configuration = configuration
   }
 
   deinit {
+    clipboard.close()
     reader?.cancel()
     writer?.cancel()
     timer?.cancel()
@@ -49,12 +57,18 @@ public final class PTYSession: TerminalSessionProtocol, @unchecked Sendable {
   }
 
   // Keep PTY creation and event-source registration in one serial transaction.
+  // `queue.sync` is safe with clipboard requests: only the first `start` gets here, and until it
+  // returns there is no screen, so the queue cannot be waiting on the UI that called `start`.
   // swiftlint:disable:next function_body_length
-  public func start(receive: @escaping @Sendable (SessionEvent) -> Void) throws {
+  fileprivate func startOnQueue(
+    receive: @escaping @Sendable (SessionEvent) -> Void,
+    clipboard: SessionClipboard
+  ) throws {
     try queue.sync {
       guard !started, !closed else { throw POSIXError(.EINVAL) }
       self.receive = receive
       let screen = try VTScreen(scrollbackMaxBytes: configuration.scrollbackMaxBytes)
+      share(clipboard, with: screen)
       self.screen = screen
       screen.receive = { [weak self] event in self?.receive?(event) }
       screen.write = { [weak self] bytes in self?.enqueueWrite(bytes) }
@@ -110,24 +124,6 @@ public final class PTYSession: TerminalSessionProtocol, @unchecked Sendable {
       self.timer = timer
       timer.resume()
     }
-  }
-
-  private func configureShellIntegration(shell: String, environment: inout [String: String], resources: String) {
-    let integration = resources + "/ghostty/shell-integration"
-    switch URL(fileURLWithPath: shell).lastPathComponent {
-    case "zsh":
-      if let zdotdir = environment["ZDOTDIR"] { environment["GHOSTTY_ZSH_ZDOTDIR"] = zdotdir }
-      environment["ZDOTDIR"] = integration + "/zsh"
-    case "bash":
-      if let original = environment["ENV"] { environment["GHOSTTY_BASH_ENV"] = original }
-      environment["ENV"] = integration + "/bash/ghostty.bash"
-      environment["GHOSTTY_BASH_INJECT"] = "1"
-    case "fish":
-      environment["XDG_DATA_DIRS"] = integration + ":" + (environment["XDG_DATA_DIRS"] ?? "/usr/local/share:/usr/share")
-    default: break
-    }
-    environment["GHOSTTY_SHELL_INTEGRATION_XDG_DIR"] = integration
-    environment["GHOSTTY_SHELL_FEATURES"] = "cursor,sudo,title"
   }
 
   private func readAvailable() {
@@ -228,6 +224,10 @@ extension PTYSession {
     mutate { $0.configureColors(values) }
   }
 
+  public func configureClipboard(_ settings: ClipboardSettings) {
+    clipboard.configure(settings)
+  }
+
   public func paste(_ text: String) {
     mutate { $0.paste(text) }
   }
@@ -283,6 +283,9 @@ extension PTYSession {
   }
 
   public func close() {
+    lifecycle.withLock { $0.closed = true }
+    // Not on the queue: it may be waiting on a clipboard answer.
+    clipboard.close()
     queue.async { [self] in
       guard !closed else { return }
       closed = true
@@ -317,5 +320,56 @@ extension PTYSession {
       descriptorUsers.notify(queue: queue) { Darwin.close(descriptor) }
     }
     pending.removeAll()
+  }
+}
+
+extension PTYSession {
+  /// Starts once. A second call, or one after `close()`, throws `EINVAL` at once, without
+  /// entering the queue.
+  public func start(receive: @escaping @Sendable (SessionEvent) -> Void, clipboard: SessionClipboard) throws {
+    let first = lifecycle.withLock { state -> Bool in
+      guard !state.started, !state.closed else { return false }
+      state.started = true
+      return true
+    }
+    guard first else { throw POSIXError(.EINVAL) }
+    do {
+      try startOnQueue(receive: receive, clipboard: clipboard)
+    } catch {
+      // A start that failed may be tried again, as before.
+      lifecycle.withLock { $0.started = false }
+      throw error
+    }
+  }
+
+  /// The screen asks through this session's gate, which `close()` reaches off the queue. A
+  /// write allowed later comes back onto the queue to be sent.
+  private func share(_ clipboard: SessionClipboard, with screen: VTScreen) {
+    self.clipboard.configure(clipboard)
+    screen.clipboard = self.clipboard
+    screen.deliverConfirmedClipboard = { [weak self] text in
+      self?.queue.async { [weak self] in
+        guard let self, !closed else { return }
+        receive?(.clipboard(text))
+      }
+    }
+  }
+
+  private func configureShellIntegration(shell: String, environment: inout [String: String], resources: String) {
+    let integration = resources + "/ghostty/shell-integration"
+    switch URL(fileURLWithPath: shell).lastPathComponent {
+    case "zsh":
+      if let zdotdir = environment["ZDOTDIR"] { environment["GHOSTTY_ZSH_ZDOTDIR"] = zdotdir }
+      environment["ZDOTDIR"] = integration + "/zsh"
+    case "bash":
+      if let original = environment["ENV"] { environment["GHOSTTY_BASH_ENV"] = original }
+      environment["ENV"] = integration + "/bash/ghostty.bash"
+      environment["GHOSTTY_BASH_INJECT"] = "1"
+    case "fish":
+      environment["XDG_DATA_DIRS"] = integration + ":" + (environment["XDG_DATA_DIRS"] ?? "/usr/local/share:/usr/share")
+    default: break
+    }
+    environment["GHOSTTY_SHELL_INTEGRATION_XDG_DIR"] = integration
+    environment["GHOSTTY_SHELL_FEATURES"] = "cursor,sudo,title"
   }
 }

@@ -49,6 +49,10 @@ public actor RexRemoteSession {
   /// Set on `queue` only (per session), so the synchronous readers can tell that they already
   /// run on the actor and must not `queue.sync` into it again.
   nonisolated let queueKey = DispatchSpecificKey<Bool>()
+  /// Programs' clipboard writes seen by the mirror go to this Mac's clipboard by the local
+  /// policy; reads are not answered (`install`). Closed off the actor so that it denies an
+  /// open write confirmation even while the actor is busy.
+  nonisolated let clipboard = ClipboardGate()
   var screen: VTScreen?
   var filter: RexStreamFilter?
   var receive: (@Sendable (SessionEvent) -> Void)?
@@ -275,6 +279,7 @@ public actor RexRemoteSession {
 
   /// Closes the pane on the actor, after everything already queued.
   nonisolated public func close() {
+    clipboard.close()
     enqueue { $0.finishClose() }
   }
 

@@ -56,11 +56,15 @@ public enum SessionEvent: Sendable {
 /// Value-only requests and events form the boundary for a future daemon transport.
 /// Callbacks arrive on the session queue; clients choose their UI executor.
 /// No UI objects or borrowed libghostty pointers cross this boundary.
+/// Programs' clipboard requests that need an answer go to `SessionClipboard.handler` as
+/// values, and the handler answers through a `ClipboardResponder`.
 public protocol TerminalSessionProtocol: AnyObject, Sendable {
-  func start(receive: @escaping @Sendable (SessionEvent) -> Void) throws
+  func start(receive: @escaping @Sendable (SessionEvent) -> Void, clipboard: SessionClipboard) throws
   func send(_ data: Data)
   func key(_ input: TerminalKeyInput)
   func configureColors(_ values: [String: String])
+  /// Changes the clipboard policy given to `start` (for example after a settings reload).
+  func configureClipboard(_ settings: ClipboardSettings)
   func paste(_ text: String)
   func resize(columns: Int, rows: Int, cellWidth: Int, cellHeight: Int)
   func scroll(delta: Int)
@@ -100,6 +104,11 @@ public struct SessionConfiguration: Sendable {
 }
 
 extension TerminalSessionProtocol {
+  /// Starts without a clipboard handler: programs' reads are denied, writes allowed.
+  public func start(receive: @escaping @Sendable (SessionEvent) -> Void) throws {
+    try start(receive: receive, clipboard: SessionClipboard())
+  }
+
   public func select(x: Int, y: Int, phase: Int, clicks: Int, rectangle: Bool) {
     select(TerminalSelectionInput(x: x, y: y, phase: phase, clicks: clicks, rectangle: rectangle))
   }
