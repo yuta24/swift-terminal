@@ -16,6 +16,8 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
   private var focusedLeafID: UUID?
   private var focusBorderView: FocusBorderView?
   var showsScrollbar: Bool = true
+  /// Rex ブロックを表示するリーフ。新規作成時のみ参照する。
+  var remotePanes: [UUID: RemotePaneReference] = [:]
 
   var onSessionClose: ((UUID) -> Void)?
   var onTitleUpdate: ((String, UUID) -> Void)?
@@ -61,7 +63,7 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
       if let pending = consumePending?(id) {
         adoptView(pending, for: id)
       } else {
-        createTerminalView(for: id, workingDirectory: workingDirectories[id])
+        createTerminalView(for: id, workingDirectory: workingDirectories[id], remote: remotePanes[id])
       }
     }
 
@@ -293,11 +295,12 @@ extension SplitContainerView {
     }
   }
 
-  func createTerminalView(for id: UUID, workingDirectory: String? = nil) {
+  func createTerminalView(for id: UUID, workingDirectory: String? = nil, remote: RemotePaneReference? = nil) {
     let scrollable = ScrollableTerminalView(frame: bounds)
     scrollable.autoresizingMask = []
     scrollable.showsScrollbar = showsScrollbar
     scrollable.terminalView.initialWorkingDirectory = workingDirectory
+    scrollable.terminalView.remotePane = remote
     wireCallbacks(scrollable.terminalView, for: id)
     scrollableViews[id] = scrollable
   }

@@ -89,6 +89,14 @@ final class WindowModel: Identifiable {
     structuralVersion += 1
   }
 
+  /// Rex セッションのブロックを表示するタブを追加し、選択状態にする。
+  func addRemoteSession(_ remote: RemotePaneReference) {
+    let session = TerminalSession(title: "Rex: \(remote.label)", remote: remote)
+    sessions.append(session)
+    selectedSessionID = session.id
+    structuralVersion += 1
+  }
+
   /// 指定されたセッションを閉じて除去する。
   /// - Parameter id: 閉じるセッションの ID。
   func closeSession(_ id: UUID) {

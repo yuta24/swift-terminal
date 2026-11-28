@@ -144,6 +144,7 @@ class TerminalContainerView: NSView {
     workingDirectories: [UUID: String] = [:]
   ) {
     let sessionIDs = Set(sessions.map(\.id))
+    let remotePanes = Self.remotePanes(in: sessions)
 
     for id in splitContainers.keys where !sessionIDs.contains(id) {
       if detachedIDs.contains(id) {
@@ -165,6 +166,7 @@ class TerminalContainerView: NSView {
 
     for (sessionID, sc) in splitContainers {
       let isSelected = sessionID == selectedID
+      sc.remotePanes = remotePanes
       let node = splitTrees[sessionID] ?? .leaf(id: sessionID)
       let focusedID = focusedLeafIDs[sessionID] ?? sessionID
 
@@ -191,6 +193,11 @@ class TerminalContainerView: NSView {
       currentSelectedID = selectedID
       onHoverUrlUpdate?(nil)
     }
+  }
+
+  /// Rex タブのセッション ID → 接続先（未分割タブのリーフ ID はセッション ID と同じ）。
+  private static func remotePanes(in sessions: [TerminalSession]) -> [UUID: RemotePaneReference] {
+    Dictionary(sessions.compactMap { session in session.remote.map { (session.id, $0) } }) { first, _ in first }
   }
 
   /// 全リーフの作業ディレクトリを取得する。

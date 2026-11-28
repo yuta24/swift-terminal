@@ -86,6 +86,7 @@ struct RexProbe {
       print(frame == nil ? "TYPE TEST FAILED: output line not seen" : "TYPE TEST PASSED: typed input echoed back")
       session.close()
       if frame == nil { failure = RexError.protocolViolation("type test failed") }
+      if failure == nil { try await terminalTest(socket: socket, sessionID: sessionID) }
     } catch {
       failure = error
     }
@@ -98,6 +99,49 @@ struct RexProbe {
     if let failure { throw failure }
   }
 
+  /// `TerminalSessionProtocol` path on the probe's own session: own the block (take), resize,
+  /// send, paste, a write larger than one chunk, and search.
+  static func terminalTest(socket: String, sessionID: String) async throws {
+    let log = EventLog()
+    let session = RexRemoteSession(
+      socketPath: socket, target: RexTarget(sessionID: sessionID), clientName: "swift-terminal-probe",
+      ownership: .take
+    )
+    defer { session.close() }
+    try session.start { log.append($0) }
+    func expect(_ name: String, timeout: TimeInterval = 10, _ predicate: @escaping @Sendable (TerminalFrame) -> Bool)
+      async throws {
+      guard await session.waitForFrame(timeout: timeout, where: predicate) != nil else {
+        printScreen(session)
+        print("TERMINAL TEST FAILED: \(name); errors: \(log.errors)")
+        throw RexError.protocolViolation("terminal test: \(name)")
+      }
+      print("ok: \(name)")
+    }
+    func line(_ prefix: String) -> @Sendable (TerminalFrame) -> Bool {
+      { frame in frame.plainText.split(separator: "\n").contains { $0.trimmingCharacters(in: .whitespaces) == prefix } }
+    }
+    try await expect("attached") { _ in true }
+    session.resize(columns: 100, rows: 30, cellWidth: 16, cellHeight: 32)
+    try await expect("resized to 100x30 as owner") { $0.columns == 100 && $0.rows.count == 30 }
+    session.send(Data("echo send-$((5*5))\r".utf8))
+    try await expect("send", line("send-25"))
+    session.paste("echo paste-$((7*7))")
+    session.send(Data("\r".utf8))
+    try await expect("paste", line("paste-49"))
+    session.send(Data("stty -icanon -echo; head -c 300000 | wc -c; stty sane\r".utf8))
+    try await Task.sleep(for: .seconds(1))
+    session.send(Data(repeating: UInt8(ascii: "x"), count: 300_000))
+    try await expect("300000-byte write in chunks", timeout: 20, line("300000"))
+    session.search("paste-49")
+    try await Task.sleep(for: .milliseconds(300))
+    let found = log.searchTotal ?? 0
+    print(found > 0 ? "ok: search (\(found) matches)" : "TERMINAL TEST FAILED: search")
+    print("stream messages: \(session.diagnostics())")
+    if found == 0 { throw RexError.protocolViolation("terminal test: search") }
+    print("TERMINAL TEST PASSED")
+  }
+
   static func printScreen(_ session: RexRemoteSession) {
     guard let frame = session.currentFrame() else {
       print("(no frame)")
@@ -106,5 +150,30 @@ struct RexProbe {
     print("---- screen \(frame.columns)x\(frame.rows.count) cursor (\(frame.cursorColumn),\(frame.cursorRow)) ----")
     print(frame.plainText)
     print("----")
+  }
+}
+
+/// Collects session events from the session queue.
+final class EventLog: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storedErrors = [String]()
+  private var storedSearchTotal: Int?
+
+  var errors: [String] {
+    lock.withLock { storedErrors }
+  }
+
+  var searchTotal: Int? {
+    lock.withLock { storedSearchTotal }
+  }
+
+  func append(_ event: SessionEvent) {
+    lock.withLock {
+      switch event {
+      case let .error(message): storedErrors.append(message)
+      case let .searchResults(total, _): storedSearchTotal = total
+      default: break
+      }
+    }
   }
 }

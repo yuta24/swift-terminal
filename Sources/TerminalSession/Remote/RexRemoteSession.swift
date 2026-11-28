@@ -26,18 +26,16 @@ public struct RexAttachment: Sendable {
 /// One pane of a Rex session shown in a local Ghostty terminal: control connection for
 /// attach/keys, data connection for the snapshot and live PTY bytes.
 ///
-/// Proof of concept: it does not yet conform to `TerminalSessionProtocol`, resume dropped data
-/// connections, or claim block ownership. Control events keep `view` current (see
-/// `RexRemoteSession+Events.swift`). The restored `VTScreen` has no `write` hook on
-/// purpose: the Rex server's own terminal already answers queries (DSR, DA, ...), so a
-/// client reply would be a duplicate.
+/// Conforms to `TerminalSessionProtocol` in `RexRemoteSession+Terminal.swift`; control events
+/// keep `view` current in `RexRemoteSession+Events.swift`. The mirror's `write` hook forwards only
+/// encoder output: the server's own terminal already answers queries (DSR, DA, ...).
 public final class RexRemoteSession: @unchecked Sendable {
   private let socketPath: String
   private let target: RexTarget
   private let clientName: String
   let queue = DispatchQueue(label: "swift-terminal.rex.session")
   // Confined to `queue`.
-  private var screen: VTScreen?
+  var screen: VTScreen?
   private var filter: RexStreamFilter?
   var receive: (@Sendable (SessionEvent) -> Void)?
   private var framePending = false
@@ -46,6 +44,18 @@ public final class RexRemoteSession: @unchecked Sendable {
   private var childExitCode: Int?
   var view: RexSessionView?
   var viewRefresh = RexViewRefreshState()
+  let ownership: RexOwnership
+  var maxMessageBytes = 65536
+  var forwardingInput = false
+  var appColors = [String: String]()
+  var remoteTheme = [String: String]()
+  var requestedSize: RexGridSize?
+  var sentSize: RexGridSize?
+  var resizeScheduled = false
+  var writes = RexWriteQueue()
+  /// Bumped on every new connection, so late answers from an old one are ignored.
+  var connectionGeneration = 0
+  var connectTask: Task<Void, Never>?
   // Written once during `connect`.
   var control: RexControlClient?
   private var dataSocket: RexWebSocket?
@@ -55,8 +65,9 @@ public final class RexRemoteSession: @unchecked Sendable {
   var blockID = ""
 
   public init(socketPath: String = RexAPI.defaultSocketPath, target: RexTarget = RexTarget(),
-              clientName: String = "swift-terminal") {
+              clientName: String = "swift-terminal", ownership: RexOwnership = .observe) {
     self.socketPath = socketPath
+    self.ownership = ownership
     self.target = target
     self.clientName = clientName
   }
@@ -136,10 +147,20 @@ public final class RexRemoteSession: @unchecked Sendable {
         rows: screen.rowCount,
         apiRevision: control.welcome?.apiRevision ?? 0
       )
+      let maxBytes = await control.welcome?.maxMessageBytes ?? 65536
       queue.sync {
+        screen.receive = { [weak self] event in self?.receive?(event) }
+        screen.write = { [weak self] data in self?.forward(data) }
+        if let size = self.requestedSize {
+          screen.resize(columns: screen.columns, rows: screen.rowCount,
+                        cellWidth: size.cellWidth, cellHeight: size.cellHeight)
+        }
+        if !self.appColors.isEmpty { screen.configureColors(self.mergedColors()) }
         self.screen = screen
         self.filter = RexStreamFilter(nonce: welcome.nonce)
         self.view = view
+        self.maxMessageBytes = maxBytes
+        self.connectionGeneration += 1
       }
       startEvents(control)
       bytes.goLive(consumed: restored.consumedBytes, onData: { [weak self] chunk in
@@ -166,6 +187,7 @@ public final class RexRemoteSession: @unchecked Sendable {
     queue.sync {
       var counts = messageCounts
       if let childExitCode { counts["exit_code"] = childExitCode }
+      if writes.droppedBytes > 0 { counts["dropped_input_bytes"] = writes.droppedBytes }
       return counts
     }
   }
@@ -211,10 +233,18 @@ public final class RexRemoteSession: @unchecked Sendable {
   }
 
   public func close() {
+    connectTask?.cancel()
     pump?.cancel()
     eventTask?.cancel()
     dataSocket?.close()
-    if let control { Task { await control.close() } }
+    if let control {
+      // Leave the session and block running; only give up the claim and the connection.
+      let release = releasePayload()
+      Task {
+        if let release { _ = try? await control.call("session.disown_block", release) }
+        await control.close()
+      }
+    }
     queue.async {
       self.closed = true
       self.screen = nil
@@ -263,7 +293,10 @@ extension RexRemoteSession {
     case let .resize(columns, rows, cellWidth, cellHeight, _):
       messageCounts["resize", default: 0] += 1
       if columns > 0, rows > 0 {
-        screen.resize(columns: columns, rows: rows, cellWidth: max(cellWidth, 1), cellHeight: max(cellHeight, 1))
+        // Keep this view's cell size when known; the owner's pixels may differ.
+        screen.resize(columns: columns, rows: rows,
+                      cellWidth: requestedSize?.cellWidth ?? max(cellWidth, 1),
+                      cellHeight: requestedSize?.cellHeight ?? max(cellHeight, 1))
       }
     case let .theme(theme):
       messageCounts["theme", default: 0] += 1
@@ -275,7 +308,8 @@ extension RexRemoteSession {
         let parts = entry.split(separator: "=", maxSplits: 1)
         if parts.count == 2, let index = Int(parts[0]) { values["palette:\(index)"] = Self.hex(String(parts[1])) }
       }
-      screen.configureColors(values)
+      remoteTheme = values
+      screen.configureColors(mergedColors())
     case let .childExited(code):
       messageCounts["child_exited", default: 0] += 1
       childExitCode = code
@@ -289,12 +323,13 @@ extension RexRemoteSession {
     value.hasPrefix("#") ? value : "#" + value
   }
 
-  private func schedulePublish() {
+  func schedulePublish() {
     guard !framePending else { return }
     framePending = true
     queue.asyncAfter(deadline: .now() + .milliseconds(8)) {
       self.framePending = false
       guard !self.closed, let screen = self.screen else { return }
+      screen.updateSearch()
       self.receive?(.frame(screen.frame()))
     }
   }

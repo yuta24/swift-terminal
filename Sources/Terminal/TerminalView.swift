@@ -19,6 +19,8 @@ public class TerminalView: NSView {
   public var onCellSizeChange: ((UInt32, UInt32) -> Void)?
   public var onChildExited: ((UInt32, UInt64) -> Void)?
   public var initialWorkingDirectory: String?
+  /// Set before the view joins a window to show a Rex block instead of a local shell.
+  public var remotePane: RemotePaneReference?
   public var isChildExited: Bool {
     childExited
   }
@@ -133,18 +135,7 @@ public class TerminalView: NSView {
   private func createSession() {
     guard !tornDown else { return }
     let settings = GhosttyApp.shared
-    let resources = Bundle.module.resourceURL?.appendingPathComponent("ghostty-resources").path
-    let command = settings.command
-    let executableShell = command.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
-    let configuration = SessionConfiguration(
-      shell: executableShell ??
-        (command == nil ? (ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh") : "/bin/sh"),
-      arguments: executableShell == nil ? command.map { ["sh", "-lc", $0] } : nil,
-      workingDirectory: initialWorkingDirectory ?? FileManager.default.homeDirectoryForCurrentUser.path,
-      resourcesDirectory: resources
-    )
-    workingDirectory = configuration.workingDirectory
-    let session = PTYSession(configuration: configuration)
+    let session = makeSession()
     self.session = session
     do {
       try session.start { [weak self] event in
@@ -219,5 +210,30 @@ public class TerminalView: NSView {
                     rows: max(1, Int(bounds.height / cellSize.height)),
                     cellWidth: Int(cellSize.width * scale), cellHeight: Int(cellSize.height * scale))
     onCellSizeChange?(UInt32(cellSize.width * scale), UInt32(cellSize.height * scale))
+  }
+}
+
+extension TerminalView {
+  private func makeSession() -> any TerminalSessionProtocol {
+    if let remotePane {
+      return RexRemoteSession(
+        target: RexTarget(sessionID: remotePane.sessionID, blockID: remotePane.blockID),
+        clientName: "swift-terminal",
+        ownership: .request
+      )
+    }
+    let settings = GhosttyApp.shared
+    let resources = Bundle.module.resourceURL?.appendingPathComponent("ghostty-resources").path
+    let command = settings.command
+    let executableShell = command.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
+    let configuration = SessionConfiguration(
+      shell: executableShell ??
+        (command == nil ? (ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh") : "/bin/sh"),
+      arguments: executableShell == nil ? command.map { ["sh", "-lc", $0] } : nil,
+      workingDirectory: initialWorkingDirectory ?? FileManager.default.homeDirectoryForCurrentUser.path,
+      resourcesDirectory: resources
+    )
+    workingDirectory = configuration.workingDirectory
+    return PTYSession(configuration: configuration)
   }
 }

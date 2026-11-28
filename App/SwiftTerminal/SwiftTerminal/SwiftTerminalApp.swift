@@ -79,6 +79,15 @@ import UserNotifications
         }
         .keyboardShortcut("t", modifiers: .command)
 
+        Button("Open Rex Session…") {
+          let model = focusedWindowModel
+          Task { @MainActor in
+            if let remote = await RexSessionPicker.pick() { model?.addRemoteSession(remote) }
+          }
+        }
+        .keyboardShortcut("o", modifiers: [.command, .shift])
+        .disabled(focusedWindowModel == nil)
+
         Button("Close Tab") {
           if let model = focusedWindowModel,
              let sessionID = model.selectedSessionID {
