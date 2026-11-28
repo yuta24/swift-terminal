@@ -181,6 +181,61 @@ struct VTScreenTests {
   }
 }
 
+@Suite("Search selection")
+struct VTScreenSearchSelectionTests {
+  @Test(arguments: [nil, ""] as [String?])
+  func clearingSearchClearsMatchSelection(query: String?) throws {
+    let screen = try VTScreen(columns: 20, rows: 3)
+    screen.feed(Data("hello world".utf8))
+    screen.search("world")
+    try #require(screen.frame().rows[0][6].selected)
+
+    screen.search(query)
+
+    #expect(!screen.frame().rows.joined().contains { $0.selected })
+  }
+
+  @Test func clearingSearchPreservesSelectionMadeBeforeSearch() throws {
+    let screen = try VTScreen(columns: 20, rows: 3)
+    screen.feed(Data("hello world".utf8))
+    screen.select(x: 0, y: 0, phase: 0, clicks: 1, rectangle: false)
+    screen.select(x: 4, y: 0, phase: 1, clicks: 1, rectangle: false)
+    screen.select(x: 4, y: 0, phase: 2, clicks: 1, rectangle: false)
+    let selection = screen.frame().rows.map { $0.map(\.selected) }
+    try #require(selection[0][0])
+
+    screen.search("missing")
+    screen.search(nil)
+
+    #expect(screen.frame().rows.map { $0.map(\.selected) } == selection)
+
+    screen.search("hello")
+    #expect(screen.frame().rows.map { $0.map(\.selected) } == selection)
+    screen.search(nil)
+    #expect(!screen.frame().rows.joined().contains { $0.selected })
+  }
+
+  @Test func clearingSearchPreservesSelectionMadeAfterMatch() throws {
+    let screen = try VTScreen(columns: 20, rows: 3)
+    screen.feed(Data("hello world".utf8))
+    screen.search("hello")
+    let selection = screen.frame().rows.map { $0.map(\.selected) }
+    try #require(selection[0][0])
+
+    screen.select(x: 0, y: 0, phase: 0, clicks: 1, rectangle: false)
+    screen.select(x: 4, y: 0, phase: 1, clicks: 1, rectangle: false)
+    screen.select(x: 4, y: 0, phase: 2, clicks: 1, rectangle: false)
+    screen.search(nil)
+
+    #expect(screen.frame().rows.map { $0.map(\.selected) } == selection)
+
+    screen.search("world")
+    try #require(screen.frame().rows[0][6].selected)
+    screen.search(nil)
+    #expect(!screen.frame().rows.joined().contains { $0.selected })
+  }
+}
+
 private final class SessionEvents: @unchecked Sendable {
   private let condition = NSCondition()
   private var events: [SessionEvent] = []

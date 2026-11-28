@@ -21,7 +21,7 @@ extension VTScreen {
         write(Data(buffer.prefix(written)))
         if written > 0, input.action != GHOSTTY_KEY_ACTION_RELEASE.rawValue {
           scroll(tag: GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, value: 0)
-          ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, nil)
+          setSelection(nil)
           resetSelectionGesture()
         }
       }
@@ -170,7 +170,7 @@ extension VTScreen {
     ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &position)
     ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_BEHAVIORS, &behaviors)
     ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_RECTANGLE, &rectangle)
-    ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, nil)
+    setSelection(nil)
     // Single click only plants an anchor; word/line clicks install a selection immediately.
     _ = applySelectionEvent(event, install: clicks >= 2)
   }
@@ -222,7 +222,7 @@ extension VTScreen {
     var selection = GhosttySelection()
     let result = ghostty_selection_gesture_event(selectionGesture, terminal, event, &selection)
     if result == GHOSTTY_SUCCESS, install {
-      ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection)
+      setSelection(&selection)
     }
     if result == GHOSTTY_NO_VALUE, stopOnNoValue {
       selectionAutoscroll = GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE
@@ -249,7 +249,13 @@ extension VTScreen {
   func selectAll() {
     var selection = GhosttySelection()
     if ghostty_terminal_select_all(terminal, &selection) == GHOSTTY_SUCCESS {
-      ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection)
+      setSelection(&selection)
+    }
+  }
+
+  private func setSelection(_ selection: UnsafePointer<GhosttySelection>?, fromSearch: Bool = false) {
+    if ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, selection) == GHOSTTY_SUCCESS {
+      selectionIsSearchMatch = fromSearch
     }
   }
 
@@ -274,6 +280,7 @@ extension VTScreen {
     guard let query, !query.isEmpty else {
       ghostty_search_free(searchHandle)
       searchHandle = nil
+      if selectionIsSearchMatch { setSelection(nil) }
       receive(.searchResults(0, nil))
       return
     }
@@ -301,7 +308,7 @@ extension VTScreen {
     if forward { ghostty_search_select_next(searchHandle) } else { ghostty_search_select_prev(searchHandle) }
     var selection = GhosttySelection()
     if ghostty_search_get(searchHandle, GHOSTTY_SEARCH_DATA_SELECTED_MATCH, &selection) == GHOSTTY_SUCCESS {
-      ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection)
+      setSelection(&selection, fromSearch: true)
     }
     updateSearch()
   }

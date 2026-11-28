@@ -10,6 +10,7 @@ final class VTScreen {
   let keyEncoder: GhosttyKeyEncoder
   let mouseEncoder: GhosttyMouseEncoder
   var searchHandle: GhosttySearch?
+  var selectionIsSearchMatch = false
   var receive: (SessionEvent) -> Void = { _ in }
   var write: (Data) -> Void = { _ in }
   /// Programs' clipboard requests (`VTScreen+Clipboard.swift`). The owning session shares it,
