@@ -1,3 +1,4 @@
+import Mods
 import SwiftUI
 import Terminal
 import UserNotifications
@@ -17,6 +18,9 @@ import UserNotifications
   private var settings = AppSettings.load()
 
   @State
+  private var modLibrary = ModLibrary(directory: SettingsStore.modsDirectoryURL)
+
+  @State
   private var didHandleLaunch = false
 
   @FocusedValue(\.windowModel)
@@ -28,7 +32,7 @@ import UserNotifications
   var body: some Scene {
     WindowGroup(id: "terminal", for: UUID.self) { $windowID in
       if let model = coordinator.windowModel(for: windowID) {
-        TerminalWindowView(model: model)
+        TerminalWindowView(model: model, modLibrary: modLibrary)
           .environment(\.coordinator, coordinator)
           .environment(\.appSettings, settings)
       } else {
@@ -66,6 +70,9 @@ import UserNotifications
       coordinator.sessionPersistenceEnabled = newValue
       coordinator.saveState()
     }
+    .onChange(of: settings.loadMods, initial: true) { _, enabled in
+      modLibrary.setEnabled(enabled)
+    }
     .commands {
       CommandGroup(replacing: .newItem) {
         Button("New Window") {
@@ -75,7 +82,7 @@ import UserNotifications
         .keyboardShortcut("n", modifiers: .command)
 
         Button("New Tab") {
-          focusedWindowModel?.addSession()
+          focusedWindowModel?.runModCommand(.newTab)
         }
         .keyboardShortcut("t", modifiers: .command)
 
@@ -104,60 +111,40 @@ import UserNotifications
         Divider()
 
         Button("Split Right") {
-          if let model = focusedWindowModel,
-             let sessionID = model.selectedSessionID {
-            let leafID = model.focusedLeaf(for: sessionID)
-            model.splitLeaf(leafID, direction: GHOSTTY_SPLIT_DIRECTION_RIGHT)
-          }
+          focusedWindowModel?.runModCommand(.splitPane, args: ["direction": "right"])
         }
         .keyboardShortcut("d", modifiers: .command)
 
         Button("Split Down") {
-          if let model = focusedWindowModel,
-             let sessionID = model.selectedSessionID {
-            let leafID = model.focusedLeaf(for: sessionID)
-            model.splitLeaf(leafID, direction: GHOSTTY_SPLIT_DIRECTION_DOWN)
-          }
+          focusedWindowModel?.runModCommand(.splitPane, args: ["direction": "down"])
         }
         .keyboardShortcut("d", modifiers: [.command, .shift])
 
         Divider()
 
         Button("Focus Pane Left") {
-          if let model = focusedWindowModel,
-             let sessionID = model.selectedSessionID {
-            let leafID = model.focusedLeaf(for: sessionID)
-            model.gotoSplit(from: leafID, direction: GHOSTTY_GOTO_SPLIT_LEFT)
-          }
+          focusedWindowModel?.runModCommand(.focusPane, args: ["direction": "left"])
         }
         .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
 
         Button("Focus Pane Right") {
-          if let model = focusedWindowModel,
-             let sessionID = model.selectedSessionID {
-            let leafID = model.focusedLeaf(for: sessionID)
-            model.gotoSplit(from: leafID, direction: GHOSTTY_GOTO_SPLIT_RIGHT)
-          }
+          focusedWindowModel?.runModCommand(.focusPane, args: ["direction": "right"])
         }
         .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
 
         Button("Focus Pane Up") {
-          if let model = focusedWindowModel,
-             let sessionID = model.selectedSessionID {
-            let leafID = model.focusedLeaf(for: sessionID)
-            model.gotoSplit(from: leafID, direction: GHOSTTY_GOTO_SPLIT_UP)
-          }
+          focusedWindowModel?.runModCommand(.focusPane, args: ["direction": "up"])
         }
         .keyboardShortcut(.upArrow, modifiers: [.command, .option])
 
         Button("Focus Pane Down") {
-          if let model = focusedWindowModel,
-             let sessionID = model.selectedSessionID {
-            let leafID = model.focusedLeaf(for: sessionID)
-            model.gotoSplit(from: leafID, direction: GHOSTTY_GOTO_SPLIT_DOWN)
-          }
+          focusedWindowModel?.runModCommand(.focusPane, args: ["direction": "down"])
         }
         .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+      }
+      CommandGroup(after: .appSettings) {
+        Button("Reload Mods") { modLibrary.reload() }
+          .disabled(!settings.loadMods)
       }
       RexCommands(coordinator: coordinator)
       HerdrCoreCommands()
@@ -217,7 +204,7 @@ import UserNotifications
     }
 
     Settings {
-      SettingsView(settings: settings)
+      SettingsView(settings: settings, modLibrary: modLibrary, coordinator: coordinator)
     }
   }
 }

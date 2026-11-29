@@ -1,4 +1,5 @@
 import AppKit
+import Mods
 import SwiftUI
 import UserNotifications
 
@@ -8,6 +9,8 @@ import UserNotifications
 /// `TabView` でカテゴリごとにタブを分割する。
 struct SettingsView: View {
   @Bindable var settings: AppSettings
+  let modLibrary: ModLibrary
+  let coordinator: AppCoordinator
 
   var body: some View {
     TabView {
@@ -17,8 +20,45 @@ struct SettingsView: View {
       Tab("Appearance", systemImage: "paintbrush") {
         AppearanceTab(settings: settings)
       }
+      Tab("Mods", systemImage: "puzzlepiece.extension") {
+        ModsTab(settings: settings, library: modLibrary, coordinator: coordinator)
+      }
     }
     .frame(width: 500, height: 300)
+  }
+}
+
+private struct ModsTab: View {
+  @Bindable var settings: AppSettings
+  let library: ModLibrary
+  let coordinator: AppCoordinator
+
+  var body: some View {
+    Form {
+      Toggle("Load mods", isOn: $settings.loadMods)
+      if let snapshot = library.snapshot {
+        Section("Mods") {
+          if snapshot.scripts.isEmpty, snapshot.issues.isEmpty {
+            Text("No mods found").foregroundStyle(.secondary)
+          }
+          ForEach(snapshot.scripts, id: \.manifest.id) { script in
+            Text(script.manifest.name)
+            ForEach(coordinator.windowModels.values.sorted { $0.id.uuidString < $1.id.uuidString }) { window in
+              if let error = window.modHost.panels.first(where: { $0.id == script.manifest.id })?.error {
+                Text("\(window.activeTitle): \(error)")
+                  .foregroundStyle(.red)
+              }
+            }
+          }
+          ForEach(snapshot.issues) { issue in
+            Text("\(issue.id): \(issue.message)")
+              .foregroundStyle(.red)
+          }
+        }
+      }
+    }
+    .formStyle(.grouped)
+    .onChange(of: settings.loadMods) { _, _ in settings.saveOnly() }
   }
 }
 

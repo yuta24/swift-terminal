@@ -11,7 +11,8 @@ let package = Package(
     .library(
       name: "Terminal",
       targets: ["Terminal"]
-    )
+    ),
+    .library(name: "Mods", targets: ["Mods"])
   ],
   targets: [
     .binaryTarget(
@@ -19,6 +20,13 @@ let package = Package(
       path: "vendor/ghostty-vt.xcframework"
     ),
     .target(name: "CTerminalPTY"),
+    .target(
+      name: "CQuickJS",
+      exclude: ["LICENSE", "README.md"],
+      // QuickJS interpreter frames are much larger at -O0, especially on GCD worker stacks.
+      cSettings: [.unsafeFlags(["-O2"], .when(configuration: .debug))]
+    ),
+    .target(name: "Mods", dependencies: ["CQuickJS"]),
     .target(name: "TerminalSession", dependencies: ["GhosttyVt", "CTerminalPTY"]),
     .target(
       name: "Terminal",
@@ -43,11 +51,12 @@ let package = Package(
     // Exercise the app's restoration callbacks without launching the GUI.
     .testTarget(
       name: "SwiftTerminalAppTests",
-      dependencies: ["Terminal", "TerminalSession"],
+      dependencies: ["Terminal", "TerminalSession", "Mods"],
       path: "App/SwiftTerminal",
       exclude: ["SwiftTerminal.xcodeproj", "SwiftTerminal/SwiftTerminalApp.swift"],
       swiftSettings: [.defaultIsolation(MainActor.self)]
     ),
+    .testTarget(name: "ModsTests", dependencies: ["Mods"]),
     .testTarget(
       name: "TerminalTests",
       dependencies: ["Terminal", "TerminalSession"],

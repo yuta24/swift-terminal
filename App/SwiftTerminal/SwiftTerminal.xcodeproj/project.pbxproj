@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		987F0CE32FE6E0DB00AE5409 /* Terminal in Frameworks */ = {isa = PBXBuildFile; productRef = 987F0CE22FE6E0DB00AE5409 /* Terminal */; };
+		C19A38ACFA37A340BC854111 /* Mods in Frameworks */ = {isa = PBXBuildFile; productRef = C19A38ACFA37A340BC854110 /* Mods */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -27,6 +28,7 @@
 			isa = PBXFrameworksBuildPhase;
 			files = (
 				987F0CE32FE6E0DB00AE5409 /* Terminal in Frameworks */,
+				C19A38ACFA37A340BC854111 /* Mods in Frameworks */,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -71,6 +73,7 @@
 			name = SwiftTerminal;
 			packageProductDependencies = (
 				987F0CE22FE6E0DB00AE5409 /* Terminal */,
+				C19A38ACFA37A340BC854110 /* Mods */,
 			);
 			productName = MyApp;
 			productReference = 000000000000000000000120 /* SwiftTerminal.app */;
@@ -369,6 +372,10 @@
 		987F0CE22FE6E0DB00AE5409 /* Terminal */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Terminal;
+		};
+		C19A38ACFA37A340BC854110 /* Mods */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Mods;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

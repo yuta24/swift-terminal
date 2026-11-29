@@ -2,6 +2,7 @@ excluded:
   - .build
   - Frameworks
   - vendor
+  - Sources/CQuickJS
 
 disabled_rules:
   - todo

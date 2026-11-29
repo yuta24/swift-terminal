@@ -23,6 +23,7 @@ final class AppSettings {
   var notifyAfterSeconds: Double?
   /// スクロールバーを表示するかどうか。
   var showScrollbar: Bool = true
+  var loadMods = true
 
   private var applyTask: Task<Void, Never>?
   private var saveOnlyTask: Task<Void, Never>?
@@ -44,6 +45,7 @@ final class AppSettings {
     restoreSession = snapshot.restoreSession ?? false
     notifyAfterSeconds = snapshot.notifyAfterSeconds
     showScrollbar = snapshot.showScrollbar ?? true
+    loadMods = snapshot.loadMods ?? true
   }
 
   func snapshot() -> SettingsSnapshot {
@@ -54,7 +56,8 @@ final class AppSettings {
       command: command,
       restoreSession: restoreSession ? true : nil,
       notifyAfterSeconds: notifyAfterSeconds,
-      showScrollbar: showScrollbar ? nil : false
+      showScrollbar: showScrollbar ? nil : false,
+      loadMods: loadMods ? nil : false
     )
   }
 
@@ -159,6 +162,7 @@ struct SettingsSnapshot: Codable {
   var restoreSession: Bool?
   var notifyAfterSeconds: Double?
   var showScrollbar: Bool?
+  var loadMods: Bool?
 
   enum CodingKeys: String, CodingKey {
     case version
@@ -169,5 +173,6 @@ struct SettingsSnapshot: Codable {
     case restoreSession = "restore-session"
     case notifyAfterSeconds = "notify-after-seconds"
     case showScrollbar = "show-scrollbar"
+    case loadMods = "load-mods"
   }
 }
