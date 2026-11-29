@@ -1,9 +1,10 @@
 # SwiftTerminal mods
 
-A mod adds a panel on the right or bottom of each terminal window. Put
+A mod can add a panel, a keyboard shortcut, or an overlay to each terminal window. Put
 `mod.json` and `main.js` in `~/.config/swiftterminal/mods/<id>/`. The folder
 name must match `id`. Use API version 1 and give the panel size in points.
 Right panels use this value as width, and bottom panels use it as height.
+Use `"place": "none"` to omit the panel and its `size`.
 
 ```json
 { "id": "tabs", "name": "Tabs", "api": 1, "place": "right", "size": 220 }
@@ -27,12 +28,46 @@ st.render(state => st.box({ direction: "column", gap: 4, padding: 8 },
 - Use `st.on("state", fn)` or `st.on("commandFinished", fn)`. The command
   event carries `paneId`, `exitCode`, and `durationMs`.
 - State changes, events, clicks, and `setTimeout` callbacks refresh the
-  panel. Call `st.rerender()` to request another refresh.
+  panel and any open overlay. Call `st.rerender()` to request another refresh.
 - Use `st.run` with `tab.new`, `tab.select`, `tab.close`, `pane.split`,
   or `pane.focus`. See the type definitions for the arguments. Use
   `st.toast` for a window message and `console.log` for Console.app logs.
 - Save either file to reload. **Reload Mods** also restarts mods. **Settings →
   Mods** lists the loaded mods and errors, and **Load mods** turns them off.
+
+## Shortcuts and overlays
+
+```json
+{
+  "id": "palette", "name": "Palette", "api": 1, "place": "none",
+  "keys": [{ "id": "open", "key": "cmd+shift+p", "title": "Open Palette" }]
+}
+```
+
+- Declare up to eight optional `keys`. Each `id` must be unique within the mod and
+  contain only ASCII letters, digits, or hyphens. The `title` appears in the
+  **Mods** menu. The shortcut requires `cmd` and accepts `shift`, `alt`, and
+  `ctrl`. Finish it with one ASCII letter or digit, or with `space`, `return`,
+  `escape`, `up`, `down`, `left`, `right`, or `f1` through `f12`.
+- The **Mods** menu and shortcuts send `st.on("key", event => ...)` to the key
+  window. Read `event.id` to select an action. App shortcuts take priority.
+  Between mods, the alphabetically first mod ID wins. **Settings → Mods**
+  reports rejected bindings alongside the loaded mods.
+- Call `st.overlay.open(render, { width, height, position })` with sizes in
+  points. Sizes are limited to 800 × 600 and fit the available window area.
+  Position defaults to `"center"` and also accepts `"top"`.
+  The renderer receives the same state and returns the same elements as a panel.
+  Another call by the same mod replaces its content and size.
+- Read `st.overlay.isOpen` and call `st.overlay.close()` to dismiss it. Each window
+  shows one overlay. Opening one from another mod, pressing Esc, clicking the
+  backdrop, stopping or reloading the owning mod, and closing the window also
+  dismiss it. Use `st.on("overlayClosed", fn)` for cleanup.
+- The overlay takes keyboard focus. To move between buttons with Tab, enable
+  **Keyboard navigation** in macOS **System Settings → Keyboard**. Use Space or
+  Return to activate the focused button. Closing returns focus to the focused
+  pane of the selected tab, including any changes made while the overlay was open.
+
+See the [palette example](examples/palette/) for a tab picker on Cmd+Shift+P.
 
 ## Limits and errors
 
@@ -41,17 +76,17 @@ st.render(state => st.box({ direction: "column", gap: 4, padding: 8 },
 | JavaScript call | 100 ms. Three consecutive timeouts stop the mod until reload. |
 | QuickJS memory and native stack | 32 MiB of allocations and 256 KiB of native stack per runtime. Simple JavaScript functions can nest about 240 calls on arm64 macOS. The exact depth depends on arguments and the call path. |
 | Manifest panel size | Greater than 0 and at most 800 points. |
-| Panel tree | 2,048 elements and 64 levels, including the root. |
+| Panel and overlay trees | 2,048 elements and 64 levels each, including the root. |
 | Event handlers | 128 per event type. |
 | Timers | 512 active per runtime. Delays are clamped to 1–2,147,483,647 ms. |
 | Text crossing into the app | Truncated to 16 KiB of UTF-8. Exception messages are truncated to 4 KiB. |
-| Pending input | The latest state snapshot and up to 128 command events and clicks combined. New actions replace the oldest action when full. |
-| Pending effects | Up to 256 effects, keeping the newest. The panel keeps the latest presentation. |
+| Pending input | The latest state snapshot and up to 128 command events, key events, and clicks combined. New actions replace the oldest action when full. |
+| Pending effects | Up to 256 effects, keeping the newest. The runtime keeps the latest presentation. |
 
 A replacement state snapshot joins the end of the queue, so pending events and clicks can run against the previous state.
 
 Runtime errors appear in red in the panel and in **Settings → Mods**. When a
-render fails, its last successful panel stays visible. An input error stays
+render fails, its last successful panel or overlay stays visible. An input error stays
 visible even when that input's render succeeds. A later input clears the error
 when its handlers and render all succeed. Reloading clears the old runtime and
 restarts stopped mods. Manifest and file errors appear in Settings until the

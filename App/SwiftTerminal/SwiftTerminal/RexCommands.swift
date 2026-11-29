@@ -18,19 +18,19 @@ struct RexCommands: Commands {
           }
         }
       }
-      .keyboardShortcut("o", modifiers: [.command, .shift])
+      .keyboardShortcut(AppMenuShortcut.openRexSession.shortcut)
       .disabled(focusedWindowModel == nil)
 
       Button("Undo Close Pane (Rex)") {
         focusedWindowModel?.undoRemoteClose()
       }
-      .keyboardShortcut("t", modifiers: [.command, .shift])
+      .keyboardShortcut(AppMenuShortcut.undoRexClose.shortcut)
       .disabled(focusedWindowModel?.isSelectedRemote != true)
 
       Button("Toggle Pane Zoom (Rex)") {
         focusedWindowModel?.toggleRemoteZoom()
       }
-      .keyboardShortcut(.return, modifiers: [.command, .shift])
+      .keyboardShortcut(AppMenuShortcut.toggleRexZoom.shortcut)
       .disabled(focusedWindowModel?.isSelectedRemote != true)
     }
   }

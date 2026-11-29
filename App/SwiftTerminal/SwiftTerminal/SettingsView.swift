@@ -44,11 +44,15 @@ private struct ModsTab: View {
           ForEach(snapshot.scripts, id: \.manifest.id) { script in
             Text(script.manifest.name)
             ForEach(coordinator.windowModels.values.sorted { $0.id.uuidString < $1.id.uuidString }) { window in
-              if let error = window.modHost.panels.first(where: { $0.id == script.manifest.id })?.error {
+              if let error = window.modHost.error(for: script.manifest.id) {
                 Text("\(window.activeTitle): \(error)")
                   .foregroundStyle(.red)
               }
             }
+          }
+          ForEach(library.keyConflicts) { conflict in
+            Text("\(conflict.id.mod): \(conflict.message)")
+              .foregroundStyle(.red)
           }
           ForEach(snapshot.issues) { issue in
             Text("\(issue.id): \(issue.message)")

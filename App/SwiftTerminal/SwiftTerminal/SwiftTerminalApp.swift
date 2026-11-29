@@ -79,12 +79,12 @@ import UserNotifications
           let model = coordinator.createWindow()
           openWindow(id: "terminal", value: model.id)
         }
-        .keyboardShortcut("n", modifiers: .command)
+        .keyboardShortcut(AppMenuShortcut.newWindow.shortcut)
 
         Button("New Tab") {
           focusedWindowModel?.runModCommand(.newTab)
         }
-        .keyboardShortcut("t", modifiers: .command)
+        .keyboardShortcut(AppMenuShortcut.newTab.shortcut)
 
         Button("Close Tab") {
           if let model = focusedWindowModel,
@@ -93,7 +93,7 @@ import UserNotifications
             model.closeSplitLeaf(leafID)
           }
         }
-        .keyboardShortcut("w", modifiers: .command)
+        .keyboardShortcut(AppMenuShortcut.closeTab.shortcut)
         .disabled(focusedWindowModel?.selectedSessionID == nil)
 
         Divider()
@@ -101,84 +101,85 @@ import UserNotifications
         Button("Show Next Tab") {
           focusedWindowModel?.selectNext()
         }
-        .keyboardShortcut("]", modifiers: [.command, .shift])
+        .keyboardShortcut(AppMenuShortcut.nextTab.shortcut)
 
         Button("Show Previous Tab") {
           focusedWindowModel?.selectPrevious()
         }
-        .keyboardShortcut("[", modifiers: [.command, .shift])
+        .keyboardShortcut(AppMenuShortcut.previousTab.shortcut)
 
         Divider()
 
         Button("Split Right") {
           focusedWindowModel?.runModCommand(.splitPane, args: ["direction": "right"])
         }
-        .keyboardShortcut("d", modifiers: .command)
+        .keyboardShortcut(AppMenuShortcut.splitRight.shortcut)
 
         Button("Split Down") {
           focusedWindowModel?.runModCommand(.splitPane, args: ["direction": "down"])
         }
-        .keyboardShortcut("d", modifiers: [.command, .shift])
+        .keyboardShortcut(AppMenuShortcut.splitDown.shortcut)
 
         Divider()
 
         Button("Focus Pane Left") {
           focusedWindowModel?.runModCommand(.focusPane, args: ["direction": "left"])
         }
-        .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+        .keyboardShortcut(AppMenuShortcut.focusLeft.shortcut)
 
         Button("Focus Pane Right") {
           focusedWindowModel?.runModCommand(.focusPane, args: ["direction": "right"])
         }
-        .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+        .keyboardShortcut(AppMenuShortcut.focusRight.shortcut)
 
         Button("Focus Pane Up") {
           focusedWindowModel?.runModCommand(.focusPane, args: ["direction": "up"])
         }
-        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+        .keyboardShortcut(AppMenuShortcut.focusUp.shortcut)
 
         Button("Focus Pane Down") {
           focusedWindowModel?.runModCommand(.focusPane, args: ["direction": "down"])
         }
-        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+        .keyboardShortcut(AppMenuShortcut.focusDown.shortcut)
       }
       CommandGroup(after: .appSettings) {
         Button("Reload Mods") { modLibrary.reload() }
           .disabled(!settings.loadMods)
       }
+      ModCommands(library: modLibrary, coordinator: coordinator)
       RexCommands(coordinator: coordinator)
       HerdrCoreCommands()
       CommandGroup(replacing: .pasteboard) {
         Button("Copy") {
           NSApp.sendAction(#selector(TerminalView.copy(_:)), to: nil, from: nil)
         }
-        .keyboardShortcut("c", modifiers: .command)
+        .keyboardShortcut(AppMenuShortcut.copy.shortcut)
 
         Button("Paste") {
           NSApp.sendAction(#selector(TerminalView.paste(_:)), to: nil, from: nil)
         }
-        .keyboardShortcut("v", modifiers: .command)
+        .keyboardShortcut(AppMenuShortcut.paste.shortcut)
 
         Button("Select All") {
           NSApp.sendAction(#selector(TerminalView.selectAll(_:)), to: nil, from: nil)
         }
-        .keyboardShortcut("a", modifiers: .command)
+        .keyboardShortcut(AppMenuShortcut.selectAll.shortcut)
       }
       CommandGroup(after: .toolbar) {
         Button("Zoom In") {
           NSApp.sendAction(#selector(TerminalView.increaseFontSize(_:)), to: nil, from: nil)
         }
-        .keyboardShortcut("+", modifiers: .command)
+        .keyboardShortcut(AppMenuShortcut.zoomIn.shortcut)
 
         Button("Zoom Out") {
           NSApp.sendAction(#selector(TerminalView.decreaseFontSize(_:)), to: nil, from: nil)
         }
-        .keyboardShortcut("-", modifiers: .command)
+        .keyboardShortcut(AppMenuShortcut.zoomOut.shortcut)
 
         Button("Actual Size") {
           NSApp.sendAction(#selector(TerminalView.resetFontSize(_:)), to: nil, from: nil)
         }
-        .keyboardShortcut("0", modifiers: .command)
+        .keyboardShortcut(AppMenuShortcut.actualSize.shortcut)
       }
       CommandGroup(after: .textEditing) {
         Divider()
@@ -187,19 +188,19 @@ import UserNotifications
             #selector(TerminalView.showSearchBar(_:)), to: nil, from: nil
           )
         }
-        .keyboardShortcut("f", modifiers: .command)
+        .keyboardShortcut(AppMenuShortcut.find.shortcut)
         Button("Find Next") {
           NSApp.sendAction(
             #selector(TerminalView.findNext(_:)), to: nil, from: nil
           )
         }
-        .keyboardShortcut("g", modifiers: .command)
+        .keyboardShortcut(AppMenuShortcut.findNext.shortcut)
         Button("Find Previous") {
           NSApp.sendAction(
             #selector(TerminalView.findPrevious(_:)), to: nil, from: nil
           )
         }
-        .keyboardShortcut("g", modifiers: [.command, .shift])
+        .keyboardShortcut(AppMenuShortcut.findPrevious.shortcut)
       }
     }
 

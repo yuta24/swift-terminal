@@ -25,6 +25,9 @@ struct TerminalWindowView: View {
     } detail: {
       detail
     }
+    .overlay {
+      ModOverlayView(host: model.modHost)
+    }
     .navigationTitle(model.activeTitle)
     .focusedSceneValue(\.windowModel, model)
     .background(

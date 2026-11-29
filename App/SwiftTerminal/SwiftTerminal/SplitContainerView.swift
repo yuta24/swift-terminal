@@ -34,6 +34,7 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
   var onNewSplit: ((UUID, ghostty_action_split_direction_e) -> Void)?
   var onGotoSplit: ((UUID, ghostty_action_goto_split_e) -> Void)?
   var onTreeUpdate: ((SplitNode) -> Void)?
+  var allowsTerminalFocus: (() -> Bool)?
   var onFocusChange: ((UUID) -> Void)?
   var onPwdChange: ((String, UUID) -> Void)?
   var onCommandFinished: ((Int16, UInt64, UUID) -> Void)?
@@ -252,25 +253,36 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
 
   private func updateFocus(_ focusedID: UUID?) {
     let hasSplits = scrollableViews.count > 1
+    let allowsFocus = allowsTerminalFocus?() != false
     var focusedFrame: NSRect?
     for (id, scrollable) in scrollableViews {
       let tv = scrollable.terminalView
       let isFocused = id == focusedID
       tv.setOccluded(false)
-      tv.setFocus(isFocused)
+      tv.setFocus(isFocused && allowsFocus)
       if hasSplits, isFocused {
         focusedFrame = scrollable.frame
       }
       if isFocused {
         DispatchQueue.main.async { [weak self] in
-          guard let self, let window, tv.window === window else { return }
-          isApplyingFocus = true
-          window.makeFirstResponder(tv)
-          isApplyingFocus = false
+          guard let self, focusedLeafID == id else { return }
+          _ = focusTerminal(id)
         }
       }
     }
     updateFocusBorder(frame: focusedFrame)
+  }
+
+  func suspendTerminalFocus() {
+    if let focusedLeafID { terminalView(for: focusedLeafID)?.setFocus(false) }
+  }
+
+  func focusTerminal(_ id: UUID) -> Bool {
+    guard !isHidden, allowsTerminalFocus?() != false, let window,
+          let terminal = terminalView(for: id), terminal.window === window else { return false }
+    isApplyingFocus = true
+    defer { isApplyingFocus = false }
+    return window.makeFirstResponder(terminal)
   }
 }
 

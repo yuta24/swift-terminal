@@ -54,10 +54,15 @@ public enum ModEvent: Equatable, Sendable {
   case state(ModState)
   case commandFinished(paneId: String, exitCode: Int16, durationMs: Double)
 
+  case key(id: String)
+  case overlayClosed
+
   var kind: Kind {
     switch self {
     case .state: .state
     case .commandFinished: .commandFinished
+    case .key: .key
+    case .overlayClosed: .overlayClosed
     }
   }
 
@@ -67,11 +72,15 @@ public enum ModEvent: Equatable, Sendable {
       state.json
     case let .commandFinished(paneId, exitCode, durationMs):
       ["paneId": paneId, "exitCode": exitCode, "durationMs": durationMs]
+    case let .key(id): ["id": id]
+    case .overlayClosed: [:]
     }
   }
 
   enum Kind: String {
     case state
     case commandFinished
+    case key
+    case overlayClosed
   }
 }

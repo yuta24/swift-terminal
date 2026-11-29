@@ -36,6 +36,39 @@ struct ModLoaderTests {
     }
   }
 
+  @Test func overlayOnlyManifestLoadsKeyBindings() throws {
+    let entries = """
+    {"id":"open-2","key":"shift+cmd+P","title":"Open Palette"},
+    {"id":"close","key":"cmd+ctrl+alt+escape","title":"Close Palette"}
+    """
+    let manifest = try decodeManifest(entries)
+    #expect(manifest.place == ModManifest.Placement.none)
+    #expect(manifest.size == nil)
+    #expect(manifest.keys.map(\.id) == ["open-2", "close"])
+    #expect(manifest.keys.map(\.key.spelling) == ["cmd+shift+p", "cmd+alt+ctrl+escape"])
+  }
+
+  @Test(arguments: ["shift+p", "cmd+enter", "cmd+cmd+p", "cmd+f13", "cmd++p", "cmd+é", "meta+cmd+f1"])
+  func invalidKeyBinding(_ shortcut: String) {
+    #expect(throws: (any Error).self) {
+      try decodeManifest(#"{"id":"open","key":"\#(shortcut)","title":"Open"}"#)
+    }
+  }
+
+  @Test func keyBindingsHaveUniqueIDsAndABoundedCount() throws {
+    let entries = (1 ... 9).map { #"{"id":"key-\#($0)","key":"cmd+f\#($0)","title":"Open"}"# }
+    #expect(try decodeManifest(entries.prefix(8).joined(separator: ",")).keys.count == 8)
+    #expect(throws: (any Error).self) { try decodeManifest(entries.joined(separator: ",")) }
+    #expect(throws: (any Error).self) {
+      try decodeManifest(entries[0] + #",{"id":"key-1","key":"cmd+f2","title":"Other"}"#)
+    }
+  }
+
+  private func decodeManifest(_ keys: String) throws -> ModManifest {
+    let data = Data(#"{"id":"sample","name":"Sample","api":1,"place":"none","keys":[\#(keys)]}"#.utf8)
+    return try JSONDecoder().decode(ModManifest.self, from: data)
+  }
+
   @Test func watchesCreationInPlaceWritesAndAtomicSaves() async throws {
     let root = try scratchDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -82,12 +115,17 @@ struct ModLoaderTests {
     let result = await collect(loader.snapshots)
     let snapshot = try #require(result.first)
     #expect(snapshot.issues.isEmpty)
-    #expect(snapshot.scripts.map(\.manifest.id) == ["clock", "last-command", "tabs"])
+    #expect(snapshot.scripts.map(\.manifest.id) == ["clock", "last-command", "palette", "tabs"])
     for script in snapshot.scripts {
       let runtime = ModRuntime(modID: script.manifest.id, state: testState(), timeLimit: .seconds(10))
+      var presentations = runtime.presentations.makeAsyncIterator()
       await runtime.start(source: script.source)
+      if script.manifest.id == "palette" {
+        await runtime.deliver(.key(id: "open"))
+        #expect(await presentations.next()?.overlay != nil)
+      }
       await runtime.close()
-      #expect(await collect(runtime.nodes).count == 1, "\(script.manifest.id)")
+      #expect(await collect(runtime.nodes).count == (script.manifest.place == .none ? 0 : 1), "\(script.manifest.id)")
       #expect(await collect(runtime.effects).isEmpty, "\(script.manifest.id)")
     }
   }
