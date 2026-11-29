@@ -16,10 +16,11 @@ final class QuickJSVM {
   private let deadline = Mutex<ContinuousClock.Instant?>(nil)
   private var freeze: QJSValue?
   private var buttons: [UInt64: QJSValue] = [:]
+  private var overlayButtons: [UInt64: QJSValue] = [:]
   private var nextButtonID: UInt64 = 0
 
   init(
-    modID: String, timeLimit: Duration, effects: AsyncStream<ModEffect>.Continuation,
+    modID: String, timeLimit: Duration, emitEffect: @escaping (ModEffect) -> Void,
     didFree: (@Sendable () -> Void)?
   ) throws {
     guard let runtime = JS_NewRuntime() else { throw ModFailure("Could not create a QuickJS runtime.") }
@@ -34,7 +35,7 @@ final class QuickJSVM {
     self.context = context
     self.timeLimit = timeLimit
     self.didFree = didFree
-    bridge = QuickJSBridge(context: context, modID: modID, effects: effects)
+    bridge = QuickJSBridge(context: context, modID: modID, emitEffect: emitEffect)
     JS_SetContextOpaque(context, Unmanaged.passUnretained(bridge).toOpaque())
     JS_SetInterruptHandler(runtime, { _, opaque in
       guard let opaque else { return 0 }
@@ -46,6 +47,7 @@ final class QuickJSVM {
   deinit {
     freeze = nil
     buttons.removeAll()
+    overlayButtons.removeAll()
     bridge.clearCallbacks()
     JS_SetContextOpaque(context, nil)
     JS_SetInterruptHandler(runtime, nil, nil)
@@ -110,8 +112,7 @@ final class QuickJSVM {
     try drainJobs()
   }
 
-  func render(_ state: ModState) throws -> Render {
-    guard let renderer = bridge.renderer else { throw ModFailure("No render function is registered.") }
+  func render(_ renderer: QJSValue, state: ModState) throws -> Render {
     let payload = try frozenJSON(state.json)
     let value = try call(renderer, argument: payload)
     var decoder = QuickJSNodeDecoder(vm: self)
@@ -124,8 +125,12 @@ final class QuickJSVM {
     buttons = render.buttons
   }
 
+  func commitOverlay(_ render: Render?) {
+    overlayButtons = render?.buttons ?? [:]
+  }
+
   func button(_ id: UInt64) -> QJSValue? {
-    buttons[id]
+    buttons[id] ?? overlayButtons[id]
   }
 
   func allocateButtonID() -> UInt64 {

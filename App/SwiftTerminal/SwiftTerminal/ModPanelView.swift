@@ -8,11 +8,12 @@ struct ModPanelGroup: View {
 
   var body: some View {
     ForEach(host.panels.filter { $0.manifest.place == placement }) { panel in
+      let size = panel.manifest.size.map { CGFloat($0) }
       Divider()
       ModPanelView(panel: panel) { host.click($0, panel: panel) }
         .frame(
-          width: placement == .right ? panel.manifest.size : nil,
-          height: placement == .bottom ? panel.manifest.size : nil
+          width: placement == .right ? size : nil,
+          height: placement == .bottom ? size : nil
         )
     }
   }
@@ -55,8 +56,9 @@ struct ModPanelView: View {
   }
 }
 
-private struct ModNodeView: View {
+struct ModNodeView: View {
   let node: ModNode
+  var overlay = false
   let click: (UInt64) -> Void
 
   var body: some View {
@@ -70,6 +72,11 @@ private struct ModNodeView: View {
         .foregroundStyle(textColor(color))
     case let .button(label, handler):
       Button(label) { click(handler) }
+        .onKeyPress(.return) {
+          guard overlay else { return .ignored }
+          click(handler)
+          return .handled
+        }
     }
   }
 
@@ -82,7 +89,7 @@ private struct ModNodeView: View {
     }
     return layout {
       ForEach(Array(children.enumerated()), id: \.offset) { _, child in
-        Self(node: child, click: click)
+        Self(node: child, overlay: overlay, click: click)
       }
     }
   }

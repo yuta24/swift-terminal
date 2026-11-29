@@ -9,24 +9,32 @@ final class QuickJSBridge {
     let deadline: ContinuousClock.Instant
   }
 
+  struct OverlayRequest {
+    let id: UUID
+    let renderer: QJSValue
+    let options: ModOverlay.Options
+  }
+
   private enum Function: Int32, CaseIterable {
-    case render, on, rerender, run, toast, setTimeout, clearTimeout, log
+    case render, on, rerender, run, toast, setTimeout, clearTimeout, log, openOverlay, closeOverlay, isOverlayOpen
   }
 
   let context: OpaquePointer
-  private let effects: AsyncStream<ModEffect>.Continuation
+  private let emitEffect: (ModEffect) -> Void
   private let logger = Logger(subsystem: "com.bivre.terminal", category: "Mods")
   private let modID: String
   private var nextTimerID: Int32 = 0
   private(set) var renderer: QJSValue?
+  private(set) var overlay: OverlayRequest?
+  private var allowsOverlay = true
   private(set) var handlers: [ModEvent.Kind: [QJSValue]] = [:]
   private(set) var timers: [Int32: Timer] = [:]
   var wantsRender = false
 
-  init(context: OpaquePointer, modID: String, effects: AsyncStream<ModEffect>.Continuation) {
+  init(context: OpaquePointer, modID: String, emitEffect: @escaping (ModEffect) -> Void) {
     self.context = context
     self.modID = modID
-    self.effects = effects
+    self.emitEffect = emitEffect
   }
 
   func install() throws {
@@ -49,6 +57,7 @@ final class QuickJSBridge {
 
   func clearCallbacks() {
     renderer = nil
+    overlay = nil
     handlers.removeAll()
     timers.removeAll()
   }
@@ -64,6 +73,17 @@ final class QuickJSBridge {
     case .render:
       guard JS_IsFunction(context, first) else { return fail("render requires a function.") }
       renderer = QJSValue(retaining: first, in: context)
+    case .openOverlay:
+      guard allowsOverlay else { return ST_JS_Undefined() }
+      do {
+        try openOverlay(first, options: second)
+      } catch {
+        return fail(error.localizedDescription)
+      }
+    case .closeOverlay:
+      overlay = nil
+    case .isOverlayOpen:
+      return JS_NewBool(context, overlay != nil)
     case .on:
       guard let name = string(first), let kind = ModEvent.Kind(rawValue: name), JS_IsFunction(context, second) else {
         return fail("on requires a supported event and a function.")
@@ -76,7 +96,7 @@ final class QuickJSBridge {
       return run(first, args: second)
     case .toast:
       guard let message = string(first) else { return fail("toast requires text.") }
-      effects.yield(.toast(message))
+      emitEffect(.toast(message))
     case .setTimeout:
       return schedule(first, delay: second)
     case .clearTimeout:
@@ -88,6 +108,54 @@ final class QuickJSBridge {
       logger.info("[\(id, privacy: .public)] \(message, privacy: .public)")
     }
     return ST_JS_Undefined()
+  }
+
+  func dismissOverlay(_ id: UUID) {
+    if overlay?.id == id { overlay = nil }
+  }
+
+  func stopOverlay() {
+    allowsOverlay = false
+    overlay = nil
+  }
+
+  private func openOverlay(_ callback: JSValue, options: JSValue) throws {
+    guard JS_IsFunction(context, callback), JS_IsObject(options) else {
+      throw ModFailure("overlay.open requires a function and options.")
+    }
+    let width = try dimension("width", of: options, limit: ModLimits.overlayWidth)
+    let height = try dimension("height", of: options, limit: ModLimits.overlayHeight)
+    let positionValue = try option("position", of: options)
+    let position: ModOverlay.Options.Position
+    if JS_IsUndefined(positionValue.raw) {
+      position = .center
+    } else if let name = string(positionValue.raw), let parsed = ModOverlay.Options.Position(rawValue: name) {
+      position = parsed
+    } else {
+      throw ModFailure("Overlay position must be center or top.")
+    }
+    wantsRender = true
+    overlay = OverlayRequest(
+      id: overlay?.id ?? UUID(),
+      renderer: QJSValue(retaining: callback, in: context),
+      options: ModOverlay.Options(width: width, height: height, position: position)
+    )
+  }
+
+  private func dimension(_ name: String, of options: JSValue, limit: Double) throws -> Double {
+    let value = try option(name, of: options)
+    var dimension = 0.0
+    guard JS_IsNumber(value.raw), JS_ToFloat64(context, &dimension, value.raw) == 0,
+          dimension.isFinite, dimension > 0 else {
+      throw ModFailure("Overlay \(name) must be a positive number.")
+    }
+    return min(dimension, limit)
+  }
+
+  private func option(_ name: String, of options: JSValue) throws -> QJSValue {
+    let value = JS_GetPropertyStr(context, options, name)
+    guard !JS_IsException(value) else { throw ModFailure("Could not read overlay options.") }
+    return QJSValue(owning: value, in: context)
   }
 
   private func run(_ name: JSValue, args: JSValue) -> JSValue {
@@ -105,7 +173,7 @@ final class QuickJSBridge {
       }
       arguments[key] = argument
     }
-    effects.yield(.run(command, arguments))
+    emitEffect(.run(command, arguments))
     return ST_JS_Undefined()
   }
 

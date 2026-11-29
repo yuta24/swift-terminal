@@ -67,6 +67,10 @@ final class ModelBinder {
       container.isFirstModelUpdate = true
       registeredWindowID = model.id
       appCoordinator.registerContainer(container, for: model.id)
+      let host = model.modHost
+      container.allowsTerminalFocus = { [weak host] in host?.capturesFocus != true }
+      host.suspendTerminalFocus = { [weak container] in container?.suspendTerminalFocus() }
+      host.restoreTerminalFocus = { [weak container] pane in container?.restoreTerminalFocus(pane) }
     }
 
     guard !isWired else { return }
@@ -127,6 +131,8 @@ class TerminalContainerView: NSView {
   private var splitContainers: [UUID: SplitContainerView] = [:]
   private var detachedIDs: Set<UUID> = []
   private var currentSelectedID: UUID?
+  private var pendingTerminalFocus: ModHost.Pane?
+  var allowsTerminalFocus: (() -> Bool)?
 
   fileprivate var isFirstModelUpdate = false
   var onLeafClose: ((UUID) -> Void)?
@@ -205,10 +211,37 @@ class TerminalContainerView: NSView {
       currentSelectedID = selectedID
       onHoverUrlUpdate?(nil)
     }
+    synchronizePendingTerminalFocus(selectedID)
+  }
+
+  private func synchronizePendingTerminalFocus(_ selectedID: UUID?) {
+    if let pane = pendingTerminalFocus, pane.tab != selectedID {
+      pendingTerminalFocus = nil
+    }
+    applyPendingTerminalFocus()
+  }
+
+  func suspendTerminalFocus() {
+    pendingTerminalFocus = nil
+    if let currentSelectedID { splitContainers[currentSelectedID]?.suspendTerminalFocus() }
+    window?.makeFirstResponder(nil)
+  }
+
+  func restoreTerminalFocus(_ pane: ModHost.Pane) {
+    pendingTerminalFocus = pane
+    DispatchQueue.main.async { [weak self] in self?.applyPendingTerminalFocus() }
+  }
+
+  private func applyPendingTerminalFocus() {
+    guard let pane = pendingTerminalFocus, currentSelectedID == pane.tab,
+          let container = splitContainers[pane.tab], container.focusTerminal(pane.leaf) else { return }
+    container.terminalView(for: pane.leaf)?.setFocus(true)
+    pendingTerminalFocus = nil
   }
 
   private func makeContainer(for session: TerminalSession, restored: Bool) -> SplitContainerView {
     let sc = SplitContainerView(frame: bounds)
+    sc.allowsTerminalFocus = { [weak self] in self?.allowsTerminalFocus?() != false }
     sc.autoresizingMask = [.width, .height]
     if let reference = session.herdrCore {
       sc.herdrRoot = (session.id, reference)

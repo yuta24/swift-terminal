@@ -9,6 +9,9 @@ public enum ModLimits {
   // GCD workers have about 512 KiB on macOS. Leave room for Swift and native calls.
   static let stackBytes = 256 * 1024
   static let panelSize = 800
+  static let keyBindings = 8
+  static let overlayWidth = 800.0
+  static let overlayHeight = 600.0
   static let treeNodes = 2048
   static let treeDepth = 64
   static let eventHandlers = 128
@@ -22,7 +25,13 @@ public enum ModLimits {
 public actor ModRuntime {
   public struct Presentation: Sendable, Equatable {
     public let node: ModNode?
+    public let overlay: ModOverlay?
     public let error: String?
+  }
+
+  public enum Update: Sendable {
+    case effect(ModEffect)
+    case presentation(Presentation)
   }
 
   private enum Invocation {
@@ -39,6 +48,8 @@ public actor ModRuntime {
   nonisolated public let nodes: AsyncStream<ModNode>
   nonisolated public let effects: AsyncStream<ModEffect>
   nonisolated public let presentations: AsyncStream<Presentation>
+  /// Keeps app commands and presentation changes in JavaScript invocation order.
+  nonisolated public let updates = ModUpdates()
   private let nodeOutput: AsyncStream<ModNode>.Continuation
   private let effectOutput: AsyncStream<ModEffect>.Continuation
   private let presentationOutput: AsyncStream<Presentation>.Continuation
@@ -47,7 +58,7 @@ public actor ModRuntime {
   private let timeLimit: Duration
   private let didFreeVM: (@Sendable () -> Void)?
   private var state: ModState
-  private var presentation = Presentation(node: nil, error: nil)
+  private var presentation = Presentation(node: nil, overlay: nil, error: nil)
   private var vm: QuickJSVM?
   private var timerTasks: [Int32: Task<Void, Never>] = [:]
   private var renderTask: Task<Void, Never>?
@@ -77,7 +88,11 @@ public actor ModRuntime {
     guard !started, !closed else { return }
     started = true
     do {
-      let vm = try QuickJSVM(modID: modID, timeLimit: timeLimit, effects: effectOutput, didFree: didFreeVM)
+      let emitEffect = { [effectOutput, updates] (effect: ModEffect) in
+        effectOutput.yield(effect)
+        updates.send(.effect(effect))
+      }
+      let vm = try QuickJSVM(modID: modID, timeLimit: timeLimit, emitEffect: emitEffect, didFree: didFreeVM)
       try vm.bounded { try vm.installAPI() }
       self.vm = vm
     } catch {
@@ -88,7 +103,11 @@ public actor ModRuntime {
       _ = try vm.evaluate(source, filename: filename)
       try vm.drainJobs()
     }
-    if result != .interrupted { deliver(.state(state), carryingError: result == .failed) }
+    if result == .interrupted {
+      _ = settleOverlay()
+    } else {
+      deliver(.state(state), carryingError: result == .failed)
+    }
   }
 
   public func updateState(_ state: ModState) {
@@ -102,20 +121,30 @@ public actor ModRuntime {
   }
 
   private func deliver(_ event: ModEvent, carryingError: Bool) {
-    // Only retain references inside an invocation. Stopping can destroy the VM after this returns.
-    guard vm != nil else { return }
-    var failed = carryingError
-    let count = vm?.bridge.handlers[event.kind]?.count ?? 0
+    let result = invokeHandlers(for: event)
+    finishInput(result, carryingError: carryingError)
+  }
+
+  private func invokeHandlers(for event: ModEvent) -> Invocation {
+    // Do not keep QuickJS references across invocations. A timeout can destroy the VM.
+    guard let count = vm?.bridge.handlers[event.kind]?.count else { return .succeeded }
+    var failed = false
     for index in 0 ..< count {
       let result = invoke { vm in
         if let handler = vm.bridge.handlers[event.kind]?[index] {
           try vm.deliver(event, to: handler)
         }
       }
-      if result == .interrupted { return }
+      if result == .interrupted { return result }
       failed = failed || result == .failed
     }
-    render(clearingError: !failed)
+    return failed ? .failed : .succeeded
+  }
+
+  private func finishInput(_ result: Invocation, carryingError: Bool = false) {
+    let closure = settleOverlay()
+    guard result != .interrupted, closure != .interrupted else { return }
+    render(clearingError: result == .succeeded && closure == .succeeded && !carryingError)
   }
 
   public func click(_ id: UInt64) {
@@ -124,7 +153,13 @@ public actor ModRuntime {
       if let button = vm.button(id) { _ = try vm.call(button) }
       try vm.drainJobs()
     }
-    if result != .interrupted { render(clearingError: result == .succeeded) }
+    finishInput(result)
+  }
+
+  public func dismissOverlay(_ id: UUID) {
+    guard presentation.overlay?.id == id else { return }
+    vm?.bridge.dismissOverlay(id)
+    finishInput(.succeeded)
   }
 
   public func close() {
@@ -134,26 +169,35 @@ public actor ModRuntime {
     nodeOutput.finish()
     effectOutput.finish()
     presentationOutput.finish()
+    updates.finish()
+  }
+}
+
+extension ModRuntime {
+  private func publish(_ presentation: Presentation) {
+    self.presentation = presentation
+    presentationOutput.yield(presentation)
+    updates.send(.presentation(presentation))
   }
 
   private func publishError(_ message: String) {
     effectOutput.yield(.error(message))
-    presentation = Presentation(node: presentation.node, error: message)
-    presentationOutput.yield(presentation)
+    publish(Presentation(node: presentation.node, overlay: presentation.overlay, error: message))
   }
 
   private func render(clearingError: Bool) {
-    guard vm?.hasRenderer == true else { return }
-    vm?.bridge.wantsRender = false
-    let result = invoke {
-      try $0.render(state)
-    } receive: { vm, render in
-      vm.commit(render)
-      nodeOutput.yield(render.node)
-      presentation = Presentation(node: render.node, error: clearingError ? nil : presentation.error)
-      presentationOutput.yield(presentation)
+    guard let bridge = vm?.bridge else { return }
+    bridge.wantsRender = false
+    let panelResult = renderPanel()
+    let panelClosure = settleOverlay()
+    let overlayResult = renderOverlay()
+    let overlayClosure = settleOverlay()
+    let results = [panelResult, panelClosure, overlayResult, overlayClosure]
+    if !results.contains(.interrupted) { timeouts = 0 }
+    if results.allSatisfy({ $0 == .succeeded }), clearingError, presentation.error != nil {
+      publish(Presentation(node: presentation.node, overlay: presentation.overlay, error: nil))
     }
-    if result != .interrupted, vm?.bridge.wantsRender == true, renderTask == nil {
+    if vm?.bridge.wantsRender == true, renderTask == nil {
       renderTask = Task { [weak self] in
         do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
         await self?.renderRequested()
@@ -161,13 +205,59 @@ public actor ModRuntime {
     }
   }
 
+  private func renderPanel() -> Invocation {
+    guard vm?.hasRenderer == true else { return .succeeded }
+    return invoke(resetsTimeouts: false) { vm in
+      guard let renderer = vm.bridge.renderer else { throw ModFailure("No panel render function is registered.") }
+      return try vm.render(renderer, state: state)
+    } receive: { vm, render in
+      vm.commit(render)
+      nodeOutput.yield(render.node)
+      publish(Presentation(node: render.node, overlay: presentation.overlay, error: presentation.error))
+    }
+  }
+
+  private func renderOverlay() -> Invocation {
+    guard let id = vm?.bridge.overlay?.id else { return .succeeded }
+    let result = invoke(resetsTimeouts: false) { vm in
+      guard let overlay = vm.bridge.overlay else { throw ModFailure("No overlay render function is registered.") }
+      return try (vm.render(overlay.renderer, state: state), overlay.options)
+    } receive: { vm, output in
+      guard vm.bridge.overlay?.id == id else { return }
+      let (render, options) = output
+      vm.commitOverlay(render)
+      publish(Presentation(
+        node: presentation.node,
+        overlay: ModOverlay(id: id, node: render.node, options: options),
+        error: presentation.error
+      ))
+    }
+    if result == .failed, presentation.overlay == nil {
+      vm?.bridge.dismissOverlay(id)
+    }
+    return result
+  }
+
+  private func settleOverlay() -> Invocation {
+    guard let id = presentation.overlay?.id, vm?.bridge.overlay?.id != id else { return .succeeded }
+    removeOverlay()
+    vm?.bridge.wantsRender = true
+    return invokeHandlers(for: .overlayClosed)
+  }
+
+  private func removeOverlay() {
+    vm?.commitOverlay(nil)
+    publish(Presentation(node: presentation.node, overlay: nil, error: presentation.error))
+  }
+
   private func renderRequested() {
     renderTask = nil
     if vm?.bridge.wantsRender == true { render(clearingError: false) }
   }
 
-  /// An interrupted input skips rendering to keep the last good panel.
+  /// An interrupted input must leave unpublished overlays out of future renders.
   private func invoke<Value>(
+    resetsTimeouts: Bool = true,
     _ body: (QuickJSVM) throws -> Value,
     receive: (QuickJSVM, Value) -> Void = { _, _ in }
   ) -> Invocation {
@@ -177,6 +267,9 @@ public actor ModRuntime {
       let value = try vm.bounded { try body(vm) }
       receive(vm, value)
     } catch is QuickJSTimeout {
+      if let id = vm.bridge.overlay?.id, id != presentation.overlay?.id {
+        vm.bridge.dismissOverlay(id)
+      }
       timeouts += 1
       let limit = ModLimits.consecutiveTimeouts
       let stopped = timeouts >= limit
@@ -190,7 +283,7 @@ public actor ModRuntime {
       publishError(error.localizedDescription)
       result = .failed
     }
-    timeouts = 0
+    if resetsTimeouts { timeouts = 0 }
     updateTimers(vm.bridge.timers)
     return result
   }
@@ -215,10 +308,24 @@ public actor ModRuntime {
       if let timer = vm.bridge.takeTimer(id) { _ = try vm.call(timer.callback) }
       try vm.drainJobs()
     }
-    if result != .interrupted { render(clearingError: result == .succeeded) }
+    finishInput(result)
   }
 
   private func stopVM() {
+    if let vm, presentation.overlay != nil {
+      vm.bridge.stopOverlay()
+      removeOverlay()
+      let handlers = vm.bridge.handlers[.overlayClosed] ?? []
+      for handler in handlers {
+        do {
+          try vm.bounded { try vm.deliver(.overlayClosed, to: handler) }
+        } catch is QuickJSTimeout {
+          break
+        } catch {
+          publishError(error.localizedDescription)
+        }
+      }
+    }
     renderTask?.cancel()
     renderTask = nil
     for task in timerTasks.values {

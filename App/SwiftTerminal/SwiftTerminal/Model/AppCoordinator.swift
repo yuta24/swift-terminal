@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Terminal
 
@@ -59,6 +60,12 @@ final class AppCoordinator {
   /// 指定された ID のウィンドウモデルを返す。
   func windowModel(for id: UUID) -> WindowModel? {
     windowModels[id]
+  }
+
+  func modelForKeyWindow() -> WindowModel? {
+    guard let keyWindow = NSApp?.keyWindow else { return nil }
+    let id = containers.first { $0.value.value?.window === keyWindow }?.key
+    return id.flatMap(windowModel(for:))
   }
 
   /// 指定されたセッションを含むウィンドウモデルを検索して返す。

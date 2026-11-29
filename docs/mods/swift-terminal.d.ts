@@ -7,19 +7,19 @@
  * The exact depth depends on arguments and the call path.
  *
  * A panel's manifest size must be greater than 0 and at most 800 points.
- * A panel tree may contain 2,048 elements and have 64 levels including its root.
+ * Panel and overlay trees each allow up to 2,048 elements and 64 levels.
  * Each event type can have 128 handlers and each runtime can have 512 active
  * timers. Timer delays are clamped to 1–2,147,483,647 ms.
  * Text crossing into the app is truncated to 16 KiB of UTF-8, or 4 KiB for
  * exception messages.
  *
- * The newest pending state is kept. Up to 128 command events and clicks are
+ * The newest pending state is kept. Up to 128 command events, key events, and clicks are
  * queued together, dropping the oldest on overflow. Up to 256 pending effects
- * are kept, with the latest panel presentation kept separately.
+ * are kept, with the latest presentation kept separately.
  * A replacement state joins the end of the queue, so pending actions can use the previous state.
  *
  * Runtime errors appear in the panel and in Settings → Mods. A failed render
- * preserves the last successful panel. An input error stays visible even when
+ * preserves the last successful panel or overlay. An input error stays visible even when
  * that input's render succeeds. A later input clears the error when its
  * handlers and render all succeed. Reloading replaces the runtime and clears
  * its old error. Manifest and file errors appear in Settings until the files
@@ -51,6 +51,23 @@ declare namespace SwiftTerminal {
     readonly durationMs: number;
   }
 
+  interface KeyEvent {
+    readonly id: string;
+  }
+
+  interface OverlayOptions {
+    /** Positive sizes in points, clamped to 800 × 600 and to the window. */
+    width: number;
+    height: number;
+    position?: "center" | "top";
+  }
+
+  interface Overlay {
+    open(render: (state: State) => Node, options: OverlayOptions): void;
+    close(): void;
+    readonly isOpen: boolean;
+  }
+
   interface BoxProps {
     direction?: "row" | "column";
     gap?: number;
@@ -75,6 +92,9 @@ declare namespace SwiftTerminal {
     render(fn: (state: State) => Node): void;
     on(event: "state", fn: (state: State) => void): void;
     on(event: "commandFinished", fn: (event: CommandFinished) => void): void;
+    on(event: "key", fn: (event: KeyEvent) => void): void;
+    on(event: "overlayClosed", fn: () => void): void;
+    readonly overlay: Overlay;
     rerender(): void;
     run(command: "tab.new", args?: Record<string, never>): void;
     run(command: "tab.select" | "tab.close", args: { tabId: string }): void;

@@ -165,7 +165,7 @@ struct ModHostTests {
     #expect(!layoutChanged.withLock { $0 })
   }
 
-  private func makeHost(for model: WindowModel) -> ModHost {
+  func makeHost(for model: WindowModel) -> ModHost {
     let host = ModHost(model: model, timeLimit: .seconds(10))
     model.modHost = host
     return host
@@ -176,7 +176,7 @@ struct ModHostTests {
     return text
   }
 
-  private func eventually(_ predicate: () -> Bool) async -> Bool {
+  func eventually(_ predicate: () -> Bool) async -> Bool {
     let deadline = ContinuousClock.now.advanced(by: .seconds(5))
     while !predicate(), ContinuousClock.now < deadline {
       try? await Task.sleep(for: .milliseconds(10))
@@ -184,16 +184,23 @@ struct ModHostTests {
     return predicate()
   }
 
-  private func snapshot(_ source: String) async throws -> ModLoader.Snapshot {
+  func snapshot(_ source: String) async throws -> ModLoader.Snapshot {
+    try await snapshot([Fixture(id: "fixture", source: source)])
+  }
+
+  private func snapshot(_ fixtures: [Fixture]) async throws -> ModLoader.Snapshot {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent(".build/mod-host-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
-    let directory = root.appendingPathComponent("fixture")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let manifest = #"{"id":"fixture","name":"Test mod","api":1,"place":"right","size":100}"#
-    try manifest.write(to: directory.appendingPathComponent("mod.json"), atomically: true, encoding: .utf8)
-    try source.write(to: directory.appendingPathComponent("main.js"), atomically: true, encoding: .utf8)
+    for fixture in fixtures {
+      let directory = root.appendingPathComponent(fixture.id)
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      try fixture.manifest.write(
+        to: directory.appendingPathComponent("mod.json"), atomically: true, encoding: .utf8
+      )
+      try fixture.source.write(to: directory.appendingPathComponent("main.js"), atomically: true, encoding: .utf8)
+    }
     let loader = ModLoader(directory: root)
     var snapshots = loader.snapshots.makeAsyncIterator()
     await loader.reload()
@@ -201,5 +208,223 @@ struct ModHostTests {
     let snapshot = try #require(await snapshots.next())
     #expect(snapshot.issues.isEmpty)
     return snapshot
+  }
+}
+
+extension ModHostTests {
+  fileprivate struct Fixture {
+    let id: String
+    var source = ""
+    var place = "right"
+    var keys: [String] = []
+
+    var manifest: String {
+      let keys = keys.enumerated().map { index, key in
+        #"{"id":"key-\#(index)","title":"\#(id) \#(index)","key":"\#(key)"}"#
+      }.joined(separator: ",")
+      return #"{"id":"\#(id)","name":"\#(id)","api":1,"place":"\#(place)","size":100,"keys":[\#(keys)]}"#
+    }
+  }
+}
+
+extension ModHostTests {
+  @Test func keyConflictsKeepAppShortcutsAndTheFirstModID() async throws {
+    let scripts = try await snapshot([
+      Fixture(id: "zeta", keys: ["cmd+shift+p", "cmd+0", "cmd+shift+return"]),
+      Fixture(id: "alpha", keys: ["shift+cmd+P", "cmd+alt+left", "cmd+c", "cmd+ctrl+f12"])
+    ]).scripts
+    let library = ModLibrary(directory: URL(fileURLWithPath: #filePath))
+    library.apply(ModLoader.Snapshot(scripts: Array(scripts.reversed())))
+    #expect(library.snapshot?.scripts.count == 2)
+    #expect(library.keyBindings.map(\.title) == ["alpha 0", "alpha 3"])
+    let errors = library.keyConflicts.map(\.message)
+    #expect(errors.count == 5)
+    #expect(errors.count(where: { $0.contains("app menu shortcut") }) == 4)
+    #expect(errors.contains { $0.contains("key 'key-0' in 'alpha'") })
+  }
+
+  @Test func menuBindingDeliversOnlyToTheProvidedKeyWindow() async throws {
+    let first = WindowModel()
+    let second = WindowModel()
+    let firstHost = makeHost(for: first)
+    let secondHost = makeHost(for: second)
+    defer { firstHost.close()
+      secondHost.close()
+    }
+    let loaded = try await snapshot([
+      Fixture(id: "fixture", source: """
+      st.on("key", event => st.overlay.open(state => st.text(event.id + ":" + state.windowId),
+        { width: 200, height: 100 }));
+      """, place: "none", keys: ["cmd+shift+p"])
+    ])
+    let library = ModLibrary(directory: URL(fileURLWithPath: #filePath))
+    library.apply(loaded)
+    firstHost.apply(loaded)
+    secondHost.apply(loaded)
+    let binding = try #require(library.keyBindings.first)
+    binding.deliver(to: nil)
+    binding.deliver(to: second)
+    try #require(await eventually { secondHost.overlay != nil })
+    #expect(firstHost.overlay == nil)
+    #expect(secondHost.panels.isEmpty)
+    #expect(secondHost.overlay?.content.node == .text("key-0:\(second.id)", style: .body, color: .primary))
+  }
+
+  @Test func replacingAnOverlayClosesThePreviousOwnerOnce() async throws {
+    let model = WindowModel()
+    let host = makeHost(for: model)
+    defer { host.close() }
+    let source = """
+    let closures = 0;
+    st.on("key", () => st.overlay.open(() => st.text("Overlay"), { width: 200, height: 100 }));
+    st.on("overlayClosed", () => { closures++; });
+    st.render(() => st.text(String(closures)));
+    """
+    try await host.apply(snapshot([
+      Fixture(id: "alpha", source: source, keys: ["cmd+shift+p"]),
+      Fixture(id: "beta", source: source, keys: ["cmd+shift+b"])
+    ]))
+    host.key(modID: "alpha", keyID: "key-0")
+    try #require(await eventually { host.overlay?.modID == "alpha" })
+    let previous = try #require(host.overlay?.content.id)
+    host.key(modID: "beta", keyID: "key-0")
+    try #require(await eventually { host.overlay?.modID == "beta" && label(host) == "1" })
+    host.dismissOverlay(previous)
+    host.key(modID: "beta", keyID: "key-0")
+    #expect(host.overlay?.modID == "beta")
+    host.key(modID: "alpha", keyID: "key-0")
+    try #require(await eventually {
+      host.overlay?.modID == "alpha" && host.panels.last?.node == .text("1", style: .body, color: .primary)
+    })
+    #expect(host.overlay?.content.id != previous)
+    #expect(label(host) == "1")
+  }
+
+  @Test func dismissingRestoresThePreviousPaneWithoutChangingTheTerminalModel() async throws {
+    let model = WindowModel()
+    let host = makeHost(for: model)
+    defer { host.close() }
+    let tab = try #require(model.selectedSessionID)
+    model.runModCommand(.splitPane, args: ["direction": "down"])
+    let pane = model.focusedLeaf(for: tab)
+    var restored: [ModHost.Pane] = []
+    var suspended = 0
+    host.suspendTerminalFocus = { suspended += 1 }
+    host.restoreTerminalFocus = { restored.append($0) }
+    try await host.apply(snapshot("""
+    let closed = 0;
+    st.overlay.open(() => st.text("Overlay"), { width: 200, height: 100 });
+    st.on("overlayClosed", () => closed++);
+    st.render(() => st.text(String(closed)));
+    """))
+    let layoutChanged = Mutex(false)
+    withObservationTracking {
+      _ = model.selectedSessionID
+      _ = model.focusedLeafIDs
+      _ = host.panels
+    } onChange: {
+      layoutChanged.withLock { $0 = true }
+    }
+    try #require(await eventually { host.overlay != nil })
+    let overlay = try #require(host.overlay?.content)
+    #expect(host.capturesFocus)
+    #expect(suspended == 1)
+    let view = ModOverlayContent(host: host, overlay: overlay)
+    view.dismiss()
+    view.dismiss()
+    try #require(await eventually { label(host) == "1" })
+    #expect(host.overlay == nil)
+    #expect(!host.capturesFocus)
+    #expect(restored == [ModHost.Pane(tab: tab, leaf: pane)])
+    #expect(!layoutChanged.withLock { $0 })
+  }
+
+  @Test func overlayButtonKeepsTheSelectedTabWhenClosing() async throws {
+    let model = WindowModel()
+    let host = makeHost(for: model)
+    defer { host.close() }
+    let first = try #require(model.selectedSessionID)
+    model.addSession()
+    let second = try #require(model.selectedSessionID)
+    model.runModCommand(.splitPane, args: ["direction": "down"])
+    let secondPane = model.focusedLeaf(for: second)
+    model.selectSession(first)
+    var restored: ModHost.Pane?
+    host.restoreTerminalFocus = { restored = $0 }
+    try await host.apply(snapshot("""
+    st.overlay.open(() => st.button("Select", () => {
+      st.run("tab.select", { tabId: "\(second)" });
+      st.overlay.close();
+    }), { width: 200, height: 100 });
+    """))
+    try #require(await eventually { host.overlay != nil })
+    let overlay = try #require(host.overlay?.content)
+    guard case let .button(_, handler) = overlay.node else {
+      Issue.record("Expected an overlay button.")
+      return
+    }
+    host.click(handler, overlay: overlay.id)
+    try #require(await eventually { host.overlay == nil })
+    #expect(model.selectedSessionID == second)
+    #expect(restored == .init(tab: second, leaf: secondPane))
+  }
+
+  @Test func reloadClearsTheOldOverlayAndWindowCloseClearsTheNewOne() async throws {
+    let model = WindowModel()
+    let host = makeHost(for: model)
+    defer { host.close() }
+    var restored = 0
+    host.restoreTerminalFocus = { _ in restored += 1 }
+    let old = try await snapshot("""
+    st.overlay.open(() => st.text("Old"), { width: 200, height: 100 });
+    st.on("overlayClosed", () => st.toast("old"));
+    """)
+    let replacement = try await snapshot("""
+    st.overlay.open(() => st.text("New"), { width: 200, height: 100 });
+    """)
+    host.apply(old)
+    try #require(await eventually { host.overlay != nil })
+    let oldID = host.overlay?.content.id
+    host.apply(replacement)
+    #expect(host.overlay == nil)
+    #expect(restored == 1)
+    try #require(await eventually {
+      host.overlay?.content.node == .text("New", style: .body, color: .primary)
+    })
+    #expect(host.overlay?.content.id != oldID)
+    #expect(host.toast == nil)
+    host.close()
+    #expect(host.overlay == nil)
+    #expect(!host.capturesFocus)
+    #expect(restored == 1)
+  }
+
+  @Test func timeoutStopsTheOwnerAndClosesItsOverlay() async throws {
+    let model = WindowModel()
+    let tab = try #require(model.selectedSessionID)
+    let host = ModHost(model: model, timeLimit: .milliseconds(250))
+    model.modHost = host
+    defer { host.close() }
+    try await host.apply(snapshot("""
+    st.overlay.open(state => {
+      const title = state.tabs[0].title;
+      if (title.startsWith("Loop")) {
+        st.toast(title);
+        while (true) {}
+      }
+      return st.text("starting");
+    }, { width: 200, height: 100 });
+    let closes = 0;
+    st.on("overlayClosed", () => st.toast("closed:" + ++closes));
+    """))
+    try #require(await eventually { host.overlay != nil })
+    for attempt in 1 ... 3 {
+      let title = "Loop \(attempt)"
+      model.updateTitle(title, for: tab)
+      try #require(await eventually { host.toast == title || host.toast == "closed:1" })
+    }
+    try #require(await eventually { host.overlay == nil && host.toast == "closed:1" })
+    #expect(host.error(for: "fixture")?.contains("Mod stopped") == true)
+    #expect(!host.capturesFocus)
   }
 }

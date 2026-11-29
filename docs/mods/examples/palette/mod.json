@@ -1,0 +1,7 @@
+{
+  "id": "palette",
+  "name": "Palette",
+  "api": 1,
+  "place": "none",
+  "keys": [{ "id": "open", "key": "cmd+shift+p", "title": "Open Palette" }]
+}

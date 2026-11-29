@@ -1,3 +1,4 @@
+import Foundation
 import Mods
 
 @MainActor
@@ -6,10 +7,13 @@ final class ModInputBuffer {
     case state(ModState)
     case event(ModEvent)
     case click(UInt64)
+    case dismissOverlay(UUID)
 
-    var isState: Bool {
-      if case .state = self { return true }
-      return false
+    var isAction: Bool {
+      switch self {
+      case .event, .click: true
+      case .state, .dismissOverlay: false
+      }
     }
   }
 
@@ -24,11 +28,17 @@ final class ModInputBuffer {
 
   func send(_ input: Input) {
     guard !finished else { return }
-    if input.isState {
-      pending.removeAll(where: \.isState)
-    } else if pending.lazy.count(where: { !$0.isState }) == ModLimits.pendingActions,
-              let oldest = pending.firstIndex(where: { !$0.isState }) {
-      pending.remove(at: oldest)
+    switch input {
+    case .state:
+      pending.removeAll { if case .state = $0 { true } else { false } }
+    case .dismissOverlay:
+      // A newer visible overlay supersedes the previous one in this runtime.
+      pending.removeAll { if case .dismissOverlay = $0 { true } else { false } }
+    case .event, .click:
+      if pending.lazy.count(where: \.isAction) == ModLimits.pendingActions,
+         let oldest = pending.firstIndex(where: \.isAction) {
+        pending.remove(at: oldest)
+      }
     }
     pending.append(input)
     wake.yield(())

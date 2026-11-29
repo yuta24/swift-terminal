@@ -20,6 +20,11 @@ extension QuickJSVM {
       rerender: native.rerender,
       run: native.run,
       toast: native.toast,
+      overlay: freeze({
+        open: native.openOverlay,
+        close: native.closeOverlay,
+        get isOpen() { return native.isOverlayOpen(); },
+      }),
       box: (props = {}, ...children) => ({ kind: "box", props, children }),
       text: (text, props = {}) => ({ kind: "text", text: string(text), props }),
       button: (label, onClick) => ({ kind: "button", label: string(label), onClick }),

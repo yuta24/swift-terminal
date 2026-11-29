@@ -10,21 +10,25 @@ final class ModHost {
     nonisolated let id: String
     let manifest: ModManifest
     let generation: UUID
-    fileprivate var presentation: ModRuntime.Presentation?
+    fileprivate(set) var node: ModNode?
+    fileprivate(set) var error: String?
+    fileprivate var dismissedOverlay: UUID?
 
     init(manifest: ModManifest, generation: UUID) {
       id = manifest.id
       self.manifest = manifest
       self.generation = generation
     }
+  }
 
-    var node: ModNode? {
-      presentation?.node
-    }
+  struct Overlay: Equatable {
+    let modID: String
+    let content: ModOverlay
+  }
 
-    var error: String? {
-      presentation?.error
-    }
+  struct Pane: Equatable {
+    let tab: UUID
+    let leaf: UUID
   }
 
   private struct Entry {
@@ -34,9 +38,14 @@ final class ModHost {
   }
 
   private(set) var panels: [Panel] = []
+  private(set) var overlay: Overlay?
+  private var mods: [String: Panel] = [:]
   private(set) var toast: String?
   private weak var model: WindowModel?
   private let timeLimit: Duration
+  @ObservationIgnored var suspendTerminalFocus: (() -> Void)?
+  @ObservationIgnored var restoreTerminalFocus: ((Pane) -> Void)?
+  @ObservationIgnored private(set) var capturesFocus = false
   @ObservationIgnored private var entries: [String: Entry] = [:]
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private var stateTask: Task<Void, Never>?
@@ -52,20 +61,28 @@ final class ModHost {
   }
 
   func apply(_ snapshot: ModLoader.Snapshot?) {
-    close()
+    reset(restoringFocus: true)
     guard let model, let snapshot, !snapshot.scripts.isEmpty else { return }
-    panels = snapshot.scripts.map { Panel(manifest: $0.manifest, generation: generation) }
+    let all = snapshot.scripts.map { Panel(manifest: $0.manifest, generation: generation) }
+    mods = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+    panels = all.filter { $0.manifest.place != .none }
     let state = observeState(generation: generation, model: model)
-    for (script, panel) in zip(snapshot.scripts, panels) {
+    for (script, panel) in zip(snapshot.scripts, all) {
       start(script, panel: panel, state: state)
     }
   }
 
   func close() {
+    reset(restoringFocus: false)
+  }
+
+  private func reset(restoringFocus: Bool) {
+    if overlay != nil { hideOverlay(restoringFocus: restoringFocus) }
     generation = UUID()
     stopWork()
     toast = nil
     panels.removeAll()
+    mods.removeAll()
   }
 
   private func stopWork() {
@@ -114,23 +131,29 @@ final class ModHost {
           case let .state(state): await runtime.updateState(state)
           case let .event(event): await runtime.deliver(event)
           case let .click(handler): await runtime.click(handler)
+          case let .dismissOverlay(id): await runtime.dismissOverlay(id)
           }
         }
       }
     }
-    let presentations = Task { [weak self, weak panel] in
-      for await presentation in runtime.presentations {
-        guard self?.generation == generation, let panel else { return }
-        panel.presentation = presentation
+    let updates = Task { [weak self, weak panel] in
+      for await _ in runtime.updates.changes {
+        while let update = runtime.updates.next() {
+          guard let self, self.generation == generation, let panel else { return }
+          switch update {
+          case let .presentation(presentation): apply(presentation, to: panel)
+          case let .effect(effect): apply(effect)
+          }
+        }
       }
     }
-    let effects = Task { [weak self] in
-      for await effect in runtime.effects {
-        guard let self, self.generation == generation else { return }
-        apply(effect)
-      }
-    }
-    entries[id] = Entry(runtime: runtime, input: input, tasks: [inputTask, presentations, effects])
+    entries[id] = Entry(runtime: runtime, input: input, tasks: [inputTask, updates])
+  }
+
+  private func apply(_ presentation: ModRuntime.Presentation, to panel: Panel) {
+    if panel.node != presentation.node { panel.node = presentation.node }
+    if panel.error != presentation.error { panel.error = presentation.error }
+    updateOverlay(presentation.overlay, for: panel)
   }
 
   private func apply(_ effect: ModEffect) {
@@ -170,5 +193,56 @@ final class ModHost {
         entry.input.send(.state(state))
       }
     }
+  }
+}
+
+extension ModHost {
+  func error(for modID: String) -> String? {
+    mods[modID]?.error
+  }
+
+  func key(modID: String, keyID: String) {
+    guard mods[modID]?.manifest.keys.contains(where: { $0.id == keyID }) == true else { return }
+    entries[modID]?.input.send(.event(.key(id: keyID)))
+  }
+
+  func click(_ handler: UInt64, overlay id: UUID) {
+    guard let overlay, overlay.content.id == id else { return }
+    entries[overlay.modID]?.input.send(.click(handler))
+  }
+
+  func dismissOverlay(_ id: UUID) {
+    guard let overlay, overlay.content.id == id else { return }
+    dismiss(overlay)
+    hideOverlay(restoringFocus: true)
+  }
+
+  private func updateOverlay(_ content: ModOverlay?, for panel: Panel) {
+    guard let content else {
+      if overlay?.modID == panel.id { hideOverlay(restoringFocus: true) }
+      return
+    }
+    guard panel.dismissedOverlay != content.id else { return }
+    if let overlay {
+      if overlay.modID != panel.id { dismiss(overlay) }
+    } else {
+      capturesFocus = true
+      suspendTerminalFocus?()
+    }
+    let next = Overlay(modID: panel.id, content: content)
+    if overlay != next { overlay = next }
+  }
+
+  private func dismiss(_ overlay: Overlay) {
+    let id = overlay.content.id
+    mods[overlay.modID]?.dismissedOverlay = id
+    entries[overlay.modID]?.input.send(.dismissOverlay(id))
+  }
+
+  private func hideOverlay(restoringFocus: Bool) {
+    overlay = nil
+    capturesFocus = false
+    guard restoringFocus, let model, let tab = model.selectedSessionID else { return }
+    restoreTerminalFocus?(Pane(tab: tab, leaf: model.focusedLeaf(for: tab)))
   }
 }
