@@ -26,3 +26,6 @@ IDEWorkspaceChecks.plist
 
 # Rex API documents fetched from a Rex server (not redistributed)
 docs/rex/llms-*.txt
+
+# Ghostty color themes, downloaded by scripts/setup-libghostty.sh (not redistributed)
+Sources/Terminal/Resources/ghostty-resources/ghostty/themes/

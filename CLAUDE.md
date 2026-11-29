@@ -33,6 +33,7 @@ All Zig commands use `mise exec --`.
 hand-edit it. The setup script regenerates terminfo from the pinned upstream
 Zig definition, copies shell integration, and copies the pinned themes package
 and licenses. Regenerate the binary, headers, and resources together.
+The themes directory is downloaded by the setup script and ignored by Git.
 
 ## Architecture
 

@@ -13,7 +13,8 @@ mise exec -- ./scripts/setup-libghostty.sh
 
 `vendor/ghostty-vt.xcframework` is generated and ignored by Git. The setup script
 pins the release revision and the official artifact's checksum; it regenerates
-shell integration, terminfo and themes. Never edit `ghostty-resources` by hand.
+shell integration, terminfo and themes. The themes are downloaded at setup and
+not kept in Git. Never edit `ghostty-resources` by hand.
 No Metal toolchain or system-wide installation is needed.
 
 Source builds require **Zig 0.17.x** (the repo pins **0.17.1** in `mise.toml`)
@@ -76,3 +77,22 @@ To run the isolated integration test, use `HC_INTEGRATION=1 scripts/test.sh Herd
 Set `HC_BINARY` to the absolute path of hc if it is outside PATH. The test starts
 a dedicated core with its own home, session and socket, then removes its terminals
 and stops that core.
+
+## License
+
+swift-terminal is released under the [MIT License](LICENSE).
+
+`Sources/Terminal/Resources/ghostty-resources/` bundles files generated from
+pinned upstream sources. They keep their own licenses:
+
+- Ghostty shell integration and terminfo: MIT, Mitchell Hashimoto and Ghostty
+  contributors ([`ghostty/LICENSE`](Sources/Terminal/Resources/ghostty-resources/ghostty/LICENSE)).
+  The bash integration includes [bash-preexec](https://github.com/rcaloras/bash-preexec) (MIT).
+
+These are not in this repository. `scripts/setup-libghostty.sh` builds or
+downloads them, and the app built from them bundles them:
+
+- libghostty-vt (`vendor/ghostty-vt.xcframework`): MIT, Ghostty contributors.
+- Color themes: the iTerm2-Color-Schemes collection as packaged by Ghostty, MIT
+  (the setup script saves its license as `ghostty/themes/LICENSE`). Each
+  individual theme remains the work of its author.
