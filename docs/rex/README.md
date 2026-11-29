@@ -11,9 +11,10 @@ redistributed in this repository. Fetch it from your own server and save it here
 `llms-rev<N>.txt` (ignored by git). The notes below were written against revision 24
 (Rex 0.1.0-preview.25), with revisions 14 (preview.19) and 12 (preview.14) for comparison.
 
-The proof of concept still sends `api_revision: 12, api_min_revision: 12`. Newer servers translate
-to and from that revision's shapes, so the client keeps working. To receive the shapes of a newer
-`llms-rev<N>.txt`, a client would send that N.
+The client sends `api_revision: 24, api_min_revision: 12` (`RexAPI.revision` and
+`RexAPI.minimumRevision`). The server picks the newest revision both sides support, and newer servers
+translate to and from revision 24's shapes. To receive the shapes of a newer `llms-rev<N>.txt`, a
+client would send that N.
 
 ## Recon (Mac mini, 2026-11-28, after a second Sparkle update to build 2181)
 
@@ -54,7 +55,7 @@ What did change:
   still sends 12 is translated by the server (verified with this PoC after the restart).
 - Hello `client.name` and `client.version` are truncated to 256 bytes. The PoC's values are short.
 - Oversized events: at revision 24 the server sends `event_dropped` with the same `seq` and keeps
-  the connection open. **A connection at a revision without `event_dropped` (including this PoC's 12)
+  the connection open. **A connection at a revision without `event_dropped` (including 12, which the PoC sent at first)
   gets nothing in its place**, so `seq` can skip. The client now sends 24 and also treats a gap as a resync.
 - New events that an unattached connection can also receive: `client_prompt_requested` and
   `client_prompt_ended` (Lua `rex.ui` prompts). Answer with `client.reply`. The PoC ignores unknown
