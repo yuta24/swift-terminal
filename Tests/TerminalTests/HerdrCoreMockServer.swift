@@ -13,6 +13,7 @@ final class HCMockServer: Sendable {
     var holdObserver = false
     var missing = false
     var finished = false
+    var unavailable = false
     var holdMethod: String?
     var reuseChannel: UInt32?
   }
@@ -24,17 +25,19 @@ final class HCMockServer: Sendable {
     var nextChannel: UInt32 = 0
     var frames = [HCFrame]()
     var methods = [String]()
+    var attachTargets = [String]()
     var held: (@Sendable () -> Void)?
     var stopped = false
   }
 
-  let state = Mutex(State())
+  let state: Mutex<State>
   let path: String
   private let listener: Int32
   static let reset = "\u{18}\u{1b}[!p\u{1b}[?2004l\u{1b}[?1l\u{1b}[?1000l\u{1b}[?1049l\u{1b}[H\u{1b}[2J"
 
-  init(path: String? = nil) throws {
+  init(path: String? = nil, options: Options = Options()) throws {
     self.path = path ?? FileManager.default.currentDirectoryPath + "/.build/h" + UUID().uuidString.prefix(6)
+    state = Mutex(State(options: options))
     listener = socket(AF_UNIX, SOCK_STREAM, 0)
     guard listener >= 0 else { throw POSIXError(.EMFILE) }
     var address = sockaddr_un()
@@ -132,6 +135,9 @@ final class HCMockServer: Sendable {
     let method = json["method"]?.string ?? ""
     let (channel, options) = state.withLock {
       $0.methods.append(method)
+      if method == "terminal.attach", let terminal = json["params"]?["terminal"]?.string {
+        $0.attachTargets.append(terminal)
+      }
       $0.nextChannel += 1
       let channel = $0.options.reuseChannel ?? $0.nextChannel
       $0.options.reuseChannel = nil
@@ -143,15 +149,23 @@ final class HCMockServer: Sendable {
       "resize_notifications": .bool(options.observerResize)
     ])
     var reply = Self.reply(id: json["id"], result: result)
-    let finished = options.finished && method == "terminal.attach"
-    if options.missing || finished {
+    let kind: String? = if options.missing {
+      "not_found"
+    } else if method == "terminal.attach", options.finished {
+      "finished"
+    } else if method == "terminal.attach", options.unavailable {
+      "unavailable"
+    } else {
+      nil
+    }
+    if let kind {
       reply = .object(["id": json["id"] ?? .null, "jsonrpc": .string("2.0"), "error": .object([
         "code": .int(-32000), "message": .string("gone"),
-        "data": .object(["kind": .string(finished ? "finished" : "not_found")])
+        "data": .object(["kind": .string(kind)])
       ])])
     }
     var batch = try HCFrame(channel: 0, kind: .data, payload: reply.serialized()).encoded()
-    if !options.missing, !finished, method == "terminal.attach" {
+    if kind == nil, method == "terminal.attach" {
       if observer {
         batch += HCFrame(channel: channel, kind: .resize, payload: Data([40, 0, 8, 0])).encoded()
       }

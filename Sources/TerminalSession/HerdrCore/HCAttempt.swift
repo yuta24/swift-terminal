@@ -4,11 +4,20 @@ import Foundation
 /// allocation after detach is closed on its original connection before any DATA is dispatched.
 struct HCAttempt {
   enum Role { case events, input, observer }
+  enum Recovery {
+    case watching
+    case waiting
+    case restarted
+    case finished(UInt32)
+  }
+
   enum Event {
     case grid(Int, Int)
     case output(UInt32, Data)
     case inputChannel(UInt32?)
     case reportedSize(Int, Int)
+    case waitingForRestart
+    case restarted
     case exited(UInt32)
     case failure(HCError)
   }
@@ -18,6 +27,7 @@ struct HCAttempt {
   let columns: Int
   let rows: Int
   let notify: @Sendable (Event) -> Void
+  var recovery: Recovery = .watching
 }
 
 extension HerdrCoreClient {
@@ -58,6 +68,9 @@ extension HerdrCoreClient {
             throw HCError.invalid("herdr-core observer did not negotiate resize_notifications")
           }
         }
+      } catch HCError.rpc("unavailable", _) where role != .events {
+        // A new core can accept connections before it has started the replacement shell.
+        client.waitForRestart(attempt)
       } catch {
         client.end(attempt, with: .failure(error as? HCError ?? .invalid("herdr-core attach failed")))
       }
@@ -125,20 +138,53 @@ extension HerdrCoreClient {
     // a channel number the peer is already free to allocate again.
     channels.removeValue(forKey: frame.channel)
     events.removeValue(forKey: frame.channel)
-    let reason = frame.payload.isEmpty ? nil : try? JSONValue.parse(frame.payload)
-    if !frame.payload.isEmpty, reason?["reason"]?.string == nil {
+    let details = frame.payload.isEmpty ? nil : try? JSONValue.parse(frame.payload)
+    let reason = details?["reason"]?.string
+    if !frame.payload.isEmpty, reason == nil {
       throw HCError.invalid("Invalid herdr-core CLOSE reason")
     }
     switch role {
     case .input:
       // The observer may still have final output. The core can reuse this input channel immediately.
       attempt.notify(.inputChannel(nil))
+    case .observer where details?["finished_ms"]?.int != nil:
+      // Even a shutdown or holder loss is final if core finished the record.
+      terminalExited(attempt, details: details)
+    case .observer where reason == "server_stop" || reason == "host_shutdown":
+      end(attempt, with: .failure(.disconnected))
+    case .observer where reason == "signaled" || reason == "holder_lost" || reason == "stopped_by_restart":
+      waitForRestart(attempt)
     case .observer where reason != nil:
-      closeChannels(of: attempt.id, includingEvents: false)
-      attempt.notify(.exited(UInt32(clamping: reason?["exit_code"]?.int ?? 1)))
+      terminalExited(attempt, details: details)
     default:
       end(attempt, with: .failure(.disconnected))
     }
+  }
+
+  private func terminalExited(_ attempt: HCAttempt, details: JSONValue?) {
+    closeChannels(of: attempt.id, includingEvents: false)
+    attempt.notify(.exited(UInt32(clamping: details?["exit_code"]?.int ?? 1)))
+  }
+
+  private func waitForRestart(_ attempt: HCAttempt) {
+    guard let recovery = attempts[attempt.id]?.recovery else { return }
+    closeChannels(of: attempt.id, includingEvents: false)
+    attempt.notify(.waitingForRestart)
+    attempts[attempt.id]?.recovery = .waiting
+    recordRecovery(recovery, for: attempt)
+  }
+
+  private func recordRecovery(_ recovery: HCAttempt.Recovery, for attempt: HCAttempt) {
+    // Events and observer frames are independently flow controlled. Remember the outcome
+    // even if the events line gets here before the observer has drained and closed.
+    if case .waiting = attempts[attempt.id]?.recovery {
+      switch recovery {
+      case .restarted: attempt.notify(.restarted)
+      case let .finished(code): attempt.notify(.exited(code))
+      case .watching, .waiting: return
+      }
+    }
+    attempts[attempt.id]?.recovery = recovery
   }
 
   private func ingestEvents(_ frame: HCFrame, attempt: HCAttempt) throws {
@@ -156,17 +202,32 @@ extension HerdrCoreClient {
       line = Data()
       remaining = remaining.suffix(from: newline + 1)
       let params = notice["params"]
-      if method == "missed",
-         let list = params?["terminals"]?.array,
-         !list.contains(where: { $0["address"]?.string == attempt.terminal }) {
-        end(attempt, with: .failure(.rpc("not_found", "端末が削除されました")))
-        return
+      if method == "missed", let list = params?["terminals"]?.array {
+        guard let record = list.first(where: { $0["address"]?.string == attempt.terminal }) else {
+          end(attempt, with: .failure(.rpc("not_found", "端末が削除されました")))
+          return
+        }
+        // A running snapshot only resolves a wait already in progress. It does
+        // not stand in for a restart after a future loss.
+        guard case .waiting = attempts[attempt.id]?.recovery else { continue }
+        if record["state"]?.string == "finished" {
+          recordRecovery(.finished(UInt32(clamping: record["exit_code"]?.int ?? 1)), for: attempt)
+        } else if record["state"]?.string == "live", record["reason"]?.string == nil {
+          recordRecovery(.restarted, for: attempt)
+        }
+        continue
       }
       guard params?["terminal"]?.string == attempt.terminal else { continue }
       switch params?["type"]?.string {
       case "removed":
         end(attempt, with: .failure(.rpc("not_found", "端末が削除されました")))
         return
+      case "lost":
+        recordRecovery(.watching, for: attempt)
+      case "restarted":
+        recordRecovery(.restarted, for: attempt)
+      case "finished":
+        recordRecovery(.finished(UInt32(clamping: params?["data"]?["exit_code"]?.int ?? 1)), for: attempt)
       case "size":
         if let cols = params?["data"]?["cols"]?.int, let rows = params?["data"]?["rows"]?.int {
           attempt.notify(.reportedSize(cols, rows))

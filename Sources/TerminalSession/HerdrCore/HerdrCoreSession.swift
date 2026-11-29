@@ -18,6 +18,7 @@ public actor HerdrCoreSession {
   private var attempt: UUID?
   private var inputChannel: UInt32?
   private var receivedGrid = false
+  private var hasExited = false
   private var backoff = 0.25
   private var publishPending = false
   private(set) var reportedSize: (Int, Int)?
@@ -42,6 +43,7 @@ public actor HerdrCoreSession {
 
   func begin() {
     guard !closed, acceptGrid(columns: desired.columns, rows: desired.rows) else { return }
+    let previous = attempt
     let id = UUID()
     attempt = id
     receivedGrid = false
@@ -51,7 +53,10 @@ public actor HerdrCoreSession {
         if pane.attempt == id { pane.handle(event) }
       }
     }
-    client.enqueue { $0.attach(attach) }
+    client.enqueue {
+      $0.attach(attach)
+      if let previous { $0.detach(previous) }
+    }
   }
 
   private func handle(_ event: HCAttempt.Event) {
@@ -90,10 +95,18 @@ public actor HerdrCoreSession {
         receive?(.status(nil))
       }
       schedulePublish()
+    case .waitingForRestart:
+      inputChannel = nil
+      ready = false
+      receive?(.status("端末の再起動を待っています…"))
+    case .restarted:
+      begin()
     case let .exited(code):
+      hasExited = true
       if let screen { receive?(.frame(screen.frame())) }
       inputChannel = nil
       ready = false
+      receive?(.status(nil))
       receive?(.exited(code, 0))
     case let .failure(error):
       finish(error)
@@ -127,6 +140,7 @@ public actor HerdrCoreSession {
   }
 
   private func retry(_ message: String) {
+    guard !hasExited else { return }
     receive?(.status(message))
     queue.asyncAfter(deadline: .now() + backoff) { [weak self] in self?.assumeIsolated { $0.begin() } }
     backoff = min(8, backoff * 2)

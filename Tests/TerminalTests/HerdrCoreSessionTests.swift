@@ -30,6 +30,16 @@ final class HCEvents: Sendable {
   func shows(_ marker: String) -> Bool {
     state.withLock { $0.frame?.plainText.contains(marker) == true }
   }
+
+  func hasStatus(_ text: String) -> Bool {
+    state.withLock { $0.statuses.contains { $0.contains(text) } }
+  }
+}
+
+extension HerdrCoreSession {
+  fileprivate var screenIdentifier: ObjectIdentifier? {
+    screen.map(ObjectIdentifier.init)
+  }
 }
 
 struct HerdrCoreSessionTests {
@@ -178,13 +188,16 @@ struct HerdrCoreSessionTests {
     #expect(events.state.withLock { $0.errors.isEmpty && !$0.missing && $0.statuses.last?.isEmpty == true })
   }
 
-  @Test func finishedOutputDrainsBeforeExitAndRemoval() async throws {
+  @Test(arguments: [
+    "exited",
+    "holder_lost"
+  ]) func finishedOutputDrainsBeforeExitAndRemoval(_ kind: String) async throws {
     let server = try HCMockServer()
     defer { server.stop() }
     let (session, events) = try pane(server)
     defer { session.close() }
     try #require(await eventually { events.shows("observer-3") })
-    let reason = Data(#"{"reason":"exited","exit_code":7}"#.utf8)
+    let reason = Data(#"{"reason":"\#(kind)","exit_code":7,"finished_ms":123}"#.utf8)
     server.emit(.close, on: 2, reason)
     server.emit(.data, on: 3, Data("final".utf8))
     server.emit(.close, on: 3, reason)
@@ -214,5 +227,198 @@ struct HerdrCoreSessionTests {
     })
     #expect(!events.shows("observer"))
     try #require(await eventually { server.state.withLock { $0.sockets.isEmpty } })
+  }
+}
+
+extension HerdrCoreSessionTests {
+  private func emitEvent(_ type: String, to server: HCMockServer, terminal: String = "t7") {
+    let line = #"{"method":"event","params":{"terminal":"\#(terminal)","type":"\#(type)"}}"# + "\n"
+    server.emit(.data, on: 1, Data(line.utf8))
+  }
+
+  private func emitSize(_ columns: Int, to server: HCMockServer) {
+    let size = #"{"method":"event","params":{"terminal":"t7","type":"size","data":{"cols":\#(columns),"rows":8}}}"#
+    server.emit(.data, on: 1, Data((size + "\n").utf8))
+  }
+
+  private func loseTerminal(on server: HCMockServer) {
+    let reason = Data(#"{"reason":"signaled","finished_ms":null}"#.utf8)
+    server.emit(.close, on: 2, reason)
+    server.emit(.close, on: 3, reason)
+  }
+
+  @Test(arguments: [false, true]) func signaledTerminalReattaches(restartBeforeClose: Bool) async throws {
+    let server = try HCMockServer()
+    defer { server.stop() }
+    let (session, events) = try pane(server)
+    defer { session.close() }
+    try #require(await eventually { events.shows("observer-3") })
+    let originalScreen = try #require(await session.screenIdentifier)
+    let reason = Data(#"{"reason":"signaled","signal":9,"finished_ms":null}"#.utf8)
+    emitEvent("lost", to: server)
+    server.emit(.close, on: 2, reason)
+    if restartBeforeClose { emitEvent("restarted", to: server) }
+    server.emit(.close, on: 3, reason)
+    try #require(await eventually { events.hasStatus("端末の再起動を待っています") })
+    if !restartBeforeClose {
+      emitEvent("restarted", to: server, terminal: "t8")
+      emitSize(42, to: server)
+      try #require(await eventually { await session.reportedSize?.0 == 42 })
+      #expect(server.state.withLock { $0.attachTargets } == ["t7", "t7"])
+      emitEvent("restarted", to: server)
+    }
+    try #require(await eventually { events.shows("observer-6") })
+    #expect(await session.screenIdentifier != originalScreen)
+    #expect(!events.shows("observer-3"))
+    #expect(events.state.withLock { $0.errors.isEmpty && $0.exits.isEmpty && $0.statuses.last?.isEmpty == true })
+    #expect(server.state.withLock { $0.accepted } == 1)
+    #expect(server.state.withLock { $0.attachTargets } == ["t7", "t7", "t7", "t7"])
+    session.send(Data([42]))
+    try #require(await eventually { server.received(.data, on: 5) == [Data([42])] })
+  }
+
+  @Test func serverStopReconnectsWhileKeptTerminalRestarts() async throws {
+    let server = try HCMockServer()
+    let (session, events) = try pane(server)
+    var serverStopped = false
+    defer {
+      session.close()
+      if !serverStopped { server.stop() }
+    }
+    try #require(await eventually { events.shows("observer-3") })
+    let reason = Data(#"{"reason":"server_stop","finished_ms":null}"#.utf8)
+    server.emit(.close, on: 2, reason)
+    server.emit(.close, on: 3, reason)
+    try #require(await eventually { events.hasStatus("再接続中") })
+    server.stop()
+    serverStopped = true
+
+    let restarted = try HCMockServer(path: server.path, options: .init(unavailable: true))
+    defer { restarted.stop() }
+    try #require(await eventually { events.hasStatus("端末の再起動を待っています") })
+    restarted.state.withLock { $0.options.unavailable = false }
+    emitEvent("restarted", to: restarted)
+    try #require(await eventually { events.shows("observer-5") })
+    #expect(restarted.state.withLock { $0.attachTargets } == ["t7", "t7", "t7"])
+    #expect(events.state.withLock { $0.errors.isEmpty && $0.exits.isEmpty && $0.statuses.last?.isEmpty == true })
+  }
+
+  @Test func removedWhileWaitingForRestartIsAnError() async throws {
+    let server = try HCMockServer()
+    defer { server.stop() }
+    let (session, events) = try pane(server, restoring: true)
+    defer { session.close() }
+    try #require(await eventually { events.shows("observer-3") })
+    let reason = Data(#"{"reason":"holder_lost","finished_ms":null}"#.utf8)
+    server.emit(.close, on: 2, reason)
+    server.emit(.close, on: 3, reason)
+    try #require(await eventually { events.hasStatus("端末の再起動を待っています") })
+    emitEvent("removed", to: server)
+    try #require(await eventually { events.state.withLock { !$0.errors.isEmpty } })
+    #expect(events.state.withLock { $0.exits.isEmpty && !$0.missing })
+    try #require(await eventually { server.state.withLock { $0.sockets.isEmpty } })
+    #expect(server.state.withLock { $0.attachTargets } == ["t7", "t7"])
+  }
+
+  @Test(arguments: [false, true]) func missedEventsResolveRestartWait(finished: Bool) async throws {
+    let server = try HCMockServer()
+    defer { server.stop() }
+    let (session, events) = try pane(server)
+    defer { session.close() }
+    try #require(await eventually { events.shows("observer-3") })
+    loseTerminal(on: server)
+    try #require(await eventually { events.hasStatus("端末の再起動を待っています") })
+
+    let state = finished ? "finished" : "live"
+    let snapshot = #"{"method":"missed","params":{"terminals":[{"address":"t7","state":"\#(state)"}]}}"#
+    server.emit(.data, on: 1, Data((snapshot + "\n").utf8))
+    if finished {
+      try #require(await eventually { events.state.withLock { $0.exits == [1] } })
+      #expect(server.state.withLock { $0.attachTargets } == ["t7", "t7"])
+    } else {
+      try #require(await eventually { events.shows("observer-6") })
+      #expect(events.state.withLock { $0.exits.isEmpty })
+    }
+  }
+}
+
+extension HerdrCoreSessionTests {
+  @Test(arguments: ["server_stop", "host_shutdown"])
+  func finishedTerminalDoesNotReconnectAfterShutdown(_ kind: String) async throws {
+    let server = try HCMockServer()
+    defer { server.stop() }
+    let (session, events) = try pane(server)
+    defer { session.close() }
+    try #require(await eventually { events.shows("observer-3") })
+    let reason = Data(#"{"reason":"\#(kind)","finished_ms":123}"#.utf8)
+    server.emit(.close, on: 2, reason)
+    server.emit(.close, on: 3, reason)
+    try #require(await eventually { events.state.withLock { $0.exits == [1] } })
+
+    // The events subscription stays active until disconnect. Its reported size
+    // is cleared when the pane handles the disconnect.
+    emitSize(42, to: server)
+    try #require(await eventually { await session.reportedSize?.0 == 42 })
+    let socket = try #require(server.state.withLock { $0.sockets.first })
+    socket.drop()
+    try #require(await eventually { await session.reportedSize == nil })
+    #expect(!events.hasStatus("再接続中"))
+    #expect(server.state.withLock { $0.attachTargets } == ["t7", "t7"])
+  }
+
+  @Test func finishedEventEndsRestartWait() async throws {
+    let server = try HCMockServer()
+    defer { server.stop() }
+    let (session, events) = try pane(server)
+    defer { session.close() }
+    try #require(await eventually { events.shows("observer-3") })
+    loseTerminal(on: server)
+    try #require(await eventually { events.hasStatus("端末の再起動を待っています") })
+
+    let finished = #"{"method":"event","params":{"terminal":"t7","type":"finished","data":{"exit_code":7}}}"#
+    server.emit(.data, on: 1, Data((finished + "\n").utf8))
+    try #require(await eventually { events.state.withLock { $0.exits == [7] && $0.statuses.last?.isEmpty == true } })
+    #expect(server.state.withLock { $0.attachTargets } == ["t7", "t7"])
+  }
+
+  @Test func disconnectWhileWaitingForRestartReconnects() async throws {
+    let server = try HCMockServer()
+    defer { server.stop() }
+    let (session, events) = try pane(server)
+    defer { session.close() }
+    try #require(await eventually { events.shows("observer-3") })
+    loseTerminal(on: server)
+    try #require(await eventually { events.hasStatus("端末の再起動を待っています") })
+
+    let socket = try #require(server.state.withLock { $0.sockets.first })
+    socket.drop()
+    try #require(await eventually { events.shows("observer-6") })
+    #expect(events.hasStatus("再接続中"))
+    #expect(events.state.withLock { $0.exits.isEmpty && $0.statuses.last?.isEmpty == true })
+    #expect(server.state.withLock { $0.accepted == 2 && $0.attachTargets == ["t7", "t7", "t7", "t7"] })
+  }
+
+  @Test func missedSnapshotWhileLiveDoesNotTriggerPrematureAttach() async throws {
+    let server = try HCMockServer()
+    defer { server.stop() }
+    let (session, events) = try pane(server)
+    defer { session.close() }
+    try #require(await eventually { events.shows("observer-3") })
+    let snapshot = #"{"method":"missed","params":{"terminals":[{"address":"t7","state":"live","reason":null}]}}"#
+    server.emit(.data, on: 1, Data((snapshot + "\n").utf8))
+    emitSize(42, to: server)
+    try #require(await eventually { await session.reportedSize?.0 == 42 })
+
+    // The observer's CLOSE arrives before the events stream reports the loss.
+    loseTerminal(on: server)
+    try #require(await eventually { events.hasStatus("端末の再起動を待っています") })
+    emitSize(43, to: server)
+    try #require(await eventually { await session.reportedSize?.0 == 43 })
+    #expect(server.state.withLock { $0.attachTargets } == ["t7", "t7"])
+    emitEvent("lost", to: server)
+    emitEvent("restarted", to: server)
+    try #require(await eventually { events.shows("observer-6") })
+    #expect(server.state.withLock { $0.methods.count(where: { $0 == "events.subscribe" }) == 2 })
+    #expect(server.state.withLock { $0.attachTargets } == ["t7", "t7", "t7", "t7"])
   }
 }
