@@ -23,3 +23,6 @@ DerivedData/
 *.dSYM
 *.xcuserstate
 IDEWorkspaceChecks.plist
+
+# Rex API documents fetched from a Rex server (not redistributed)
+docs/rex/llms-*.txt
