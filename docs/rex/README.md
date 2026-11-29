@@ -4,16 +4,16 @@ swift-terminal can show a pane of a [Rex](https://www.superlogical.com/rex) term
 Ghostty-based renderer. This directory holds the reference material and recon notes behind the
 `RexRemoteSession` proof of concept (`Sources/TerminalSession/Remote/`).
 
-## Files
+## API description
 
-- `llms-rev24.txt`: the server's own API description, fetched on 2026-11-28 from `GET /llms.txt` over
-  the local socket of Rex 0.1.0-preview.25 (API revision 24). Unmodified.
-- `llms-rev14.txt`: the same document from 0.1.0-preview.19 (API revision 14).
-- `llms-rev12.txt`: from 0.1.0-preview.14 (API revision 12).
+The Rex server describes its own API at `GET /llms.txt` over its local socket. That document is not
+redistributed in this repository. Fetch it from your own server and save it here as
+`llms-rev<N>.txt` (ignored by git). The notes below were written against revision 24
+(Rex 0.1.0-preview.25), with revisions 14 (preview.19) and 12 (preview.14) for comparison.
 
 The proof of concept still sends `api_revision: 12, api_min_revision: 12`. Newer servers translate
-to and from that revision's shapes, so the client keeps working. To receive the shapes this folder's
-newest `llms-rev<N>.txt` shows, a client would send that N.
+to and from that revision's shapes, so the client keeps working. To receive the shapes of a newer
+`llms-rev<N>.txt`, a client would send that N.
 
 ## Recon (Mac mini, 2026-11-28, after a second Sparkle update to build 2181)
 
