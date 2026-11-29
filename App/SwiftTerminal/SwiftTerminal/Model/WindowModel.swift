@@ -30,6 +30,7 @@ final class WindowModel: Identifiable {
   private(set) var remoteZoomedLeaves: [UUID: UUID] = [:]
   /// Rex タブへの操作の送り先。`nil` ならローカルのみ。
   weak var remoteHandler: (any RemoteTabHandling)?
+  @ObservationIgnored lazy var modHost = ModHost(model: self)
   private var sessionNumber = 0
 
   /// ウィンドウモデルを作成し、初期セッションを1つ追加する。
@@ -405,7 +406,9 @@ extension WindowModel {
   }
 
   /// コマンド完了を処理する（OSC 133）。
-  func handleCommandFinished(exitCode: Int16, duration: UInt64, for leafID: UUID) {}
+  func handleCommandFinished(exitCode: Int16, duration: UInt64, for leafID: UUID) {
+    modHost.commandFinished(exitCode: exitCode, duration: duration, pane: leafID)
+  }
 
   /// 指定リーフが現在アクティブタブのフォーカス中ペインかどうか。
   func isLeafActiveAndFocused(_ leafID: UUID) -> Bool {

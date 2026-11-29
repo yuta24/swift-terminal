@@ -14,6 +14,10 @@ enum SettingsStore {
     directoryURL.appendingPathComponent("config.json")
   }
 
+  static var modsDirectoryURL: URL {
+    directoryURL.appendingPathComponent("mods", isDirectory: true)
+  }
+
   /// 設定を JSON ファイルに保存する。
   static func save(_ snapshot: SettingsSnapshot) {
     do {

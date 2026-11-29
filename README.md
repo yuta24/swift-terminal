@@ -78,9 +78,19 @@ Set `HC_BINARY` to the absolute path of hc if it is outside PATH. The test start
 a dedicated core with its own home, session and socket, then removes its terminals
 and stops that core.
 
+## Mods
+
+Add a JavaScript panel to the right or bottom of each window by placing a
+`mod.json` and `main.js` in `~/.config/swiftterminal/mods/<id>/`. Mods reload
+when you save. See the [mod guide](docs/mods/AGENTS.md),
+[API types](docs/mods/swift-terminal.d.ts), and [examples](docs/mods/examples/).
+
 ## License
 
 swift-terminal is released under the [MIT License](LICENSE).
+
+The app embeds QuickJS ([quickjs-ng](https://github.com/quickjs-ng/quickjs)),
+distributed under the [MIT License](Sources/CQuickJS/LICENSE).
 
 `Sources/Terminal/Resources/ghostty-resources/` bundles files generated from
 pinned upstream sources. They keep their own licenses:

@@ -1,0 +1,30 @@
+public enum ModEffect: Equatable, Sendable {
+  case run(ModCommand, [String: String])
+  case toast(String)
+  case error(String)
+}
+
+public enum ModCommand: String, Sendable {
+  case newTab = "tab.new"
+  case selectTab = "tab.select"
+  case closeTab = "tab.close"
+  case splitPane = "pane.split"
+  case focusPane = "pane.focus"
+
+  var argumentName: String? {
+    switch self {
+    case .newTab: nil
+    case .selectTab, .closeTab: "tabId"
+    case .splitPane, .focusPane: "direction"
+    }
+  }
+
+  func accepts(_ argument: String) -> Bool {
+    switch self {
+    case .splitPane: ["right", "down"].contains(argument)
+    case .focusPane: ["left", "right", "up", "down"].contains(argument)
+    case .selectTab, .closeTab: !argument.isEmpty
+    case .newTab: true
+    }
+  }
+}

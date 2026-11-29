@@ -1,3 +1,4 @@
+import Mods
 import SwiftUI
 
 /// 単一ターミナルウィンドウのルートビュー。
@@ -7,6 +8,7 @@ import SwiftUI
 struct TerminalWindowView: View {
   /// このウィンドウに対応するモデル。
   let model: WindowModel
+  let modLibrary: ModLibrary
 
   @Environment(\.coordinator)
   private var coordinator
@@ -21,13 +23,7 @@ struct TerminalWindowView: View {
     NavigationSplitView {
       SidebarView(model: model)
     } detail: {
-      TerminalContainerRepresentable(model: model, coordinator: coordinator, settings: settings)
-        .overlay(alignment: .bottom) {
-          if let url = model.hoverUrl {
-            URLHoverBannerView(url: url)
-              .allowsHitTesting(true)
-          }
-        }
+      detail
     }
     .navigationTitle(model.activeTitle)
     .focusedSceneValue(\.windowModel, model)
@@ -46,9 +42,33 @@ struct TerminalWindowView: View {
     .onChange(of: model.structuralVersion) { _, _ in
       coordinator.scheduleSave()
     }
+    .onChange(of: settings.loadMods ? modLibrary.snapshot : nil, initial: true) { _, snapshot in
+      model.modHost.apply(snapshot)
+    }
     .onDisappear {
+      model.modHost.close()
       coordinator.removeWindow(model.id)
       coordinator.scheduleSave()
+    }
+  }
+
+  private var detail: some View {
+    let host = model.modHost
+    return VStack(spacing: 0) {
+      HStack(spacing: 0) {
+        TerminalContainerRepresentable(model: model, coordinator: coordinator, settings: settings)
+          .overlay(alignment: .bottom) {
+            if let url = model.hoverUrl {
+              URLHoverBannerView(url: url)
+                .allowsHitTesting(true)
+            }
+          }
+        ModPanelGroup(host: host, placement: .right)
+      }
+      ModPanelGroup(host: host, placement: .bottom)
+    }
+    .overlay(alignment: .top) {
+      ModToastView(host: host)
     }
   }
 }

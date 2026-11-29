@@ -19,4 +19,4 @@
 
 --modifier-order nonisolated,override,private,public,internal,fileprivate,open,static,final,class,lazy,required,convenience,optional,dynamic,weak,unowned
 --disable wrapMultilineStatementBraces
---exclude .build,Frameworks,vendor
+--exclude .build,Frameworks,vendor,Sources/CQuickJS
