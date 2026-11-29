@@ -64,6 +64,7 @@ final class ModelBinder {
     self.settings = settings
 
     if registeredWindowID != model.id {
+      container.isFirstModelUpdate = true
       registeredWindowID = model.id
       appCoordinator.registerContainer(container, for: model.id)
     }
@@ -127,6 +128,7 @@ class TerminalContainerView: NSView {
   private var detachedIDs: Set<UUID> = []
   private var currentSelectedID: UUID?
 
+  fileprivate var isFirstModelUpdate = false
   var onLeafClose: ((UUID) -> Void)?
   var onTitleUpdate: ((String, UUID) -> Void)?
   var onHoverUrlUpdate: ((String?) -> Void)?
@@ -165,11 +167,10 @@ class TerminalContainerView: NSView {
     }
 
     for session in sessions where splitContainers[session.id] == nil {
-      let sc = SplitContainerView(frame: bounds)
-      sc.autoresizingMask = [.width, .height]
-      wireCallbacks(sc, sessionID: session.id)
-      splitContainers[session.id] = sc
+      splitContainers[session.id] = makeContainer(for: session, restored: isFirstModelUpdate)
     }
+
+    isFirstModelUpdate = false
 
     for (sessionID, sc) in splitContainers {
       let isSelected = sessionID == selectedID
@@ -204,6 +205,22 @@ class TerminalContainerView: NSView {
       currentSelectedID = selectedID
       onHoverUrlUpdate?(nil)
     }
+  }
+
+  private func makeContainer(for session: TerminalSession, restored: Bool) -> SplitContainerView {
+    let sc = SplitContainerView(frame: bounds)
+    sc.autoresizingMask = [.width, .height]
+    if let reference = session.herdrCore {
+      sc.herdrRoot = (session.id, reference)
+      sc.restoringHerdrRoot = restored
+      sc.onMissingRestoredTerminal = { [weak self] in self?.onLeafClose?(session.id) }
+      if restored {
+        sc.isHidden = true
+        addSubview(sc)
+      }
+    }
+    wireCallbacks(sc, sessionID: session.id)
+    return sc
   }
 
   /// Rex タブの各リーフ → 接続先。リーフ ID はブロック ID の UUID（未分割で復元された

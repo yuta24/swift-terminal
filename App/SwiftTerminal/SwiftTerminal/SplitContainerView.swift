@@ -1,5 +1,6 @@
 import AppKit
 import Terminal
+import TerminalSession
 
 /// ``SplitNode`` ツリーに基づいてペインをレイアウトする NSView。
 ///
@@ -16,6 +17,9 @@ class SplitContainerView: NSView { // swiftlint:disable:this type_body_length
   private var focusedLeafID: UUID?
   private var focusBorderView: FocusBorderView?
   var showsScrollbar: Bool = true
+  var herdrRoot: (id: UUID, reference: HerdrCoreReference)?
+  var restoringHerdrRoot = false
+  var onMissingRestoredTerminal: (() -> Void)?
   /// Rex ブロックを表示するリーフ。新規作成時のみ参照する。
   var remotePanes: [UUID: RemotePaneReference] = [:]
   /// Rex タブでズーム中のリーフ。レイアウトはそのままに、そのペインだけを全面に描く。
@@ -321,11 +325,16 @@ extension SplitContainerView {
     scrollable.showsScrollbar = showsScrollbar
     scrollable.terminalView.initialWorkingDirectory = workingDirectory
     scrollable.terminalView.remotePane = remote
+    if let herdrRoot, herdrRoot.id == id {
+      scrollable.terminalView.herdrCore = herdrRoot.reference
+      if restoringHerdrRoot { scrollable.terminalView.onMissingRestoredTerminal = onMissingRestoredTerminal }
+    }
     wireCallbacks(scrollable.terminalView, for: id)
     scrollableViews[id] = scrollable
   }
 
   func adoptView(_ view: TerminalView, for id: UUID) {
+    if view.onMissingRestoredTerminal != nil { view.onMissingRestoredTerminal = onMissingRestoredTerminal }
     let scrollable = ScrollableTerminalView(frame: bounds, wrapping: view)
     scrollable.autoresizingMask = []
     scrollable.showsScrollbar = showsScrollbar

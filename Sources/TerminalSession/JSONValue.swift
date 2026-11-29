@@ -1,6 +1,6 @@
 import Foundation
 
-/// Minimal JSON tree for Rex control messages, whose payload shapes vary per method.
+/// Minimal JSON tree for control messages, whose payload shapes vary per method.
 public enum JSONValue: Sendable, Equatable {
   case null
   case bool(Bool)

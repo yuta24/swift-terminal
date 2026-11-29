@@ -1,5 +1,6 @@
 import Foundation
 import Terminal
+import TerminalSession
 
 /// 個々のターミナルタブを表すセッション。
 ///
@@ -13,13 +14,17 @@ struct TerminalSession: Identifiable, Codable {
   /// Rex セッションを表示するタブの場合の接続先。ローカルシェルなら `nil`。
   var remote: RemotePaneReference?
 
+  var herdrCore: HerdrCoreReference?
+
   /// 新しいセッションを作成する。
   /// - Parameters:
   ///   - id: セッション ID。省略時は自動生成。
   ///   - title: 初期タイトル。
-  init(id: UUID = UUID(), title: String, remote: RemotePaneReference? = nil) {
+  init(id: UUID = UUID(), title: String, remote: RemotePaneReference? = nil,
+       herdrCore: HerdrCoreReference? = nil) {
     self.id = id
     self.title = title
     self.remote = remote
+    self.herdrCore = herdrCore
   }
 }

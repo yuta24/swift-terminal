@@ -328,6 +328,9 @@ extension WindowModel {
     }
 
     let nextFocus = tree.siblingLeafID(of: leafID) ?? newTree.allLeafIDs.first
+    if leafID == sessionID, let index = sessions.firstIndex(where: { $0.id == sessionID }) {
+      sessions[index].herdrCore = nil
+    }
     splitTrees[sessionID] = newTree
     leafWorkingDirectories.removeValue(forKey: leafID)
     if focusedLeafIDs[sessionID] == leafID {

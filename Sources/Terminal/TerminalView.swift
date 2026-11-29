@@ -19,6 +19,8 @@ public class TerminalView: NSView {
   public var onCellSizeChange: ((UInt32, UInt32) -> Void)?
   public var onChildExited: ((UInt32, UInt64) -> Void)?
   public var initialWorkingDirectory: String?
+  public var herdrCore: HerdrCoreReference?
+  public var onMissingRestoredTerminal: (() -> Void)?
   /// Set before the view joins a window to show a Rex block instead of a local shell.
   public var remotePane: RemotePaneReference?
   public var isChildExited: Bool {
@@ -250,6 +252,7 @@ extension TerminalView {
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(text, forType: .string)
     case let .error(message): NSLog("Terminal: %@", message)
+    case .restoreTargetMissing: onMissingRestoredTerminal?()
     case let .status(text):
       statusText = text
       needsDisplay = true
@@ -257,6 +260,9 @@ extension TerminalView {
   }
 
   private func makeSession() -> any TerminalSessionProtocol {
+    if let herdrCore {
+      return HerdrCoreSession(reference: herdrCore, restoring: onMissingRestoredTerminal != nil)
+    }
     if let remotePane {
       // All panes of a Rex session share one control connection; this pane adds its data stream.
       let link = RexLinkRegistry.shared.link(sessionID: remotePane.sessionID)

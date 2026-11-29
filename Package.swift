@@ -40,6 +40,14 @@ let package = Package(
       name: "RexProbe",
       dependencies: ["TerminalSession"]
     ),
+    // Exercise the app's restoration callbacks without launching the GUI.
+    .testTarget(
+      name: "SwiftTerminalAppTests",
+      dependencies: ["Terminal", "TerminalSession"],
+      path: "App/SwiftTerminal",
+      exclude: ["SwiftTerminal.xcodeproj", "SwiftTerminal/SwiftTerminalApp.swift"],
+      swiftSettings: [.defaultIsolation(MainActor.self)]
+    ),
     .testTarget(
       name: "TerminalTests",
       dependencies: ["Terminal", "TerminalSession"],

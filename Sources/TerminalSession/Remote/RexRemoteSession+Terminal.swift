@@ -11,13 +11,6 @@ public enum RexOwnership: String, Sendable {
   case take
 }
 
-struct RexGridSize: Equatable {
-  var columns: Int
-  var rows: Int
-  var cellWidth: Int
-  var cellHeight: Int
-}
-
 /// `TerminalSessionProtocol` for a Rex pane. The local `VTScreen` mirrors the server's terminal:
 /// scrollback, selection, copy and search run locally; keys, paste, mouse and focus are encoded
 /// by the mirror (it has the same modes) and the bytes go to `com.superlogical.terminal.write`.
@@ -68,8 +61,8 @@ extension RexRemoteSession: TerminalSessionProtocol {
 
   nonisolated public func resize(columns: Int, rows: Int, cellWidth: Int, cellHeight: Int) {
     enqueue { session in
-      let size = RexGridSize(columns: max(1, columns), rows: max(1, rows),
-                             cellWidth: max(1, cellWidth), cellHeight: max(1, cellHeight))
+      let size = TerminalGridSize(columns: max(1, columns), rows: max(1, rows),
+                                  cellWidth: max(1, cellWidth), cellHeight: max(1, cellHeight))
       session.requestedSize = size
       if session.placeholderDetail != nil {
         session.renderPlaceholder()
