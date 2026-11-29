@@ -54,3 +54,25 @@ styles, and automatic elvish/nushell injection. Search currently
 highlights the selected match and runs on the session queue. See the
 [migration report and PR description](docs/libghostty-vt-migration.md) for
 validation, renderer rationale and remaining work.
+
+## herdr-core terminals on macOS
+
+Start a local core with `hc server start` (tested with hc 0.1.22). **New herdr-core
+Terminal** creates a login shell. **Open herdr-core Terminal…** opens an existing
+running terminal. Closing its tab detaches the view. The program keeps running,
+and restoring a saved tab attaches to the same terminal. Splitting the tab opens
+a local shell in the new pane. The app waits for a stopped core to return.
+
+The app uses `HC_SOCKET` from its process environment when set. Otherwise it
+looks for the session socket under `$XDG_RUNTIME_DIR/herdr-core`, then uses
+`/run/user/<uid>/herdr-core` when the runtime directory exists, or the session
+directory under `$XDG_STATE_HOME/herdr-core` (normally `~/.local/state/herdr-core`).
+Finder and Dock launches normally do not inherit the shell's `HC_SOCKET` or
+`HC_SESSION`. In that case the app uses the `default` session. It cannot discover
+a custom socket configured in herdr-core's `config.toml`; support for its
+`socket` setting would allow GUI launches to find that endpoint.
+
+To run the isolated integration test, use `HC_INTEGRATION=1 scripts/test.sh HerdrCoreIntegrationTests`.
+Set `HC_BINARY` to the absolute path of hc if it is outside PATH. The test starts
+a dedicated core with its own home, session and socket, then removes its terminals
+and stops that core.

@@ -51,6 +51,8 @@ public enum SessionEvent: Sendable {
   /// A short connection state to show over the pane (such as "reconnecting"), or nil to hide it.
   /// Only remote sessions send it.
   case status(String?)
+  /// The saved terminal disappeared before its first restored attach.
+  case restoreTargetMissing
 }
 
 /// Value-only requests and events form the boundary for a future daemon transport.

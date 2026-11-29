@@ -5,29 +5,6 @@ import Synchronization
 // Waiting in the Rex tests against `RexMockServer`: every wait has a bound, so a regression
 // fails instead of stopping the run.
 
-/// A gate a mock script waits on until the test opens it.
-final class MockGate: Sendable {
-  private let semaphore = DispatchSemaphore(value: 0)
-
-  func open() {
-    semaphore.signal()
-  }
-
-  func wait() {
-    _ = semaphore.wait(timeout: .now() + 20)
-  }
-}
-
-/// Polls `condition` until it holds; false after `timeout`.
-func eventually(timeout: Duration = .seconds(10), _ condition: () async -> Bool) async -> Bool {
-  let deadline = ContinuousClock.now + timeout
-  while ContinuousClock.now < deadline {
-    if await condition() { return true }
-    try? await Task.sleep(for: .milliseconds(5))
-  }
-  return await condition()
-}
-
 /// A pane on a shared link that one more holder keeps open after the pane closes.
 func sharedLinkPane(_ server: RexMockServer,
                     ownership: RexOwnership = .observe) -> (RexRemoteSession, RexSessionLink) {

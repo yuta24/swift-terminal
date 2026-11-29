@@ -160,6 +160,7 @@ import UserNotifications
         .keyboardShortcut(.downArrow, modifiers: [.command, .option])
       }
       RexCommands(coordinator: coordinator)
+      HerdrCoreCommands()
       CommandGroup(replacing: .pasteboard) {
         Button("Copy") {
           NSApp.sendAction(#selector(TerminalView.copy(_:)), to: nil, from: nil)

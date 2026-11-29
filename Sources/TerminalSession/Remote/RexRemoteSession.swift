@@ -65,8 +65,8 @@ public actor RexRemoteSession {
   var forwardingInput = false
   var appColors = [String: String]()
   var remoteTheme = [String: String]()
-  var requestedSize: RexGridSize?
-  var sentSize: RexGridSize?
+  var requestedSize: TerminalGridSize?
+  var sentSize: TerminalGridSize?
   var resizeScheduled = false
   var writes = RexWriteQueue()
   /// `own_block` was asked for and no answer was taken yet (none sent, or one lost with its

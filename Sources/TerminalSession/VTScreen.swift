@@ -106,9 +106,9 @@ extension VTScreen {
     }
   }
 
-  func resize(columns: Int, rows: Int, cellWidth: Int, cellHeight: Int) {
-    self.columns = max(1, min(1000, columns))
-    rowCount = max(1, min(1000, rows))
+  func resize(columns: Int, rows: Int, cellWidth: Int, cellHeight: Int, gridLimit: Int = 1000) {
+    self.columns = max(1, min(gridLimit, columns))
+    rowCount = max(1, min(gridLimit, rows))
     self.cellWidth = max(1, cellWidth)
     self.cellHeight = max(1, cellHeight)
     ghostty_terminal_resize(terminal, UInt16(self.columns), UInt16(rowCount),
