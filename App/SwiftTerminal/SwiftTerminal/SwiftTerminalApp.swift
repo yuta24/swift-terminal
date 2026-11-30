@@ -1,7 +1,6 @@
 import Mods
 import SwiftUI
 import Terminal
-import UserNotifications
 
 /// SwiftTerminal アプリケーションのエントリポイント。
 ///
@@ -36,11 +35,22 @@ import UserNotifications
           .environment(\.coordinator, coordinator)
           .environment(\.appSettings, settings)
       } else {
-        Color.clear.onAppear {
-          if !didHandleLaunch {
+        Color.clear.task {
+          await appDelegate.prepareAgentNotifications()
+          guard !Task.isCancelled, !appDelegate.isTerminating else { return }
+          let isInitialLaunch = !didHandleLaunch
+          defer {
+            if isInitialLaunch {
+              appDelegate.openAgentNotification = { [weak coord = coordinator] target in
+                coord?.openAgentNotification(target)
+              }
+            }
+          }
+          if isInitialLaunch {
             didHandleLaunch = true
             settings.applyToGhostty()
             CommandNotifier.requestPermission()
+            coordinator.configureAgentNotifications(settings: settings)
             coordinator.sessionPersistenceEnabled = settings.restoreSession
             let coord = coordinator
             let sett = settings
@@ -210,33 +220,5 @@ import UserNotifications
     Settings {
       SettingsView(settings: settings, modLibrary: modLibrary, coordinator: coordinator)
     }
-  }
-}
-
-/// アプリケーション終了時にウィンドウ閉鎖前の状態を保存するデリゲート。
-class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
-  var onTerminate: (() -> Void)?
-  private var isTerminating = false
-
-  func applicationDidFinishLaunching(_ notification: Notification) {
-    UNUserNotificationCenter.current().delegate = self
-  }
-
-  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard !isTerminating else { return .terminateLater }
-    isTerminating = true
-    onTerminate?()
-    ModTermination.waitForCleanup(
-      shutdown: { await ModProcessRunner.shutdownAppProcesses() },
-      reply: { sender.reply(toApplicationShouldTerminate: true) }
-    )
-    return .terminateLater
-  }
-
-  func userNotificationCenter(
-    _ center: UNUserNotificationCenter,
-    willPresent notification: UNNotification
-  ) async -> UNNotificationPresentationOptions {
-    [.banner, .sound]
   }
 }

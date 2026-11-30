@@ -41,7 +41,8 @@ public struct ProgramStatusRecords: Equatable, Sendable {
       self.message = Self.displayText(message)
     }
 
-    private static func displayText(_ text: String?) -> String? {
+    /// Removes invisible formatting controls from a display label.
+    public static func displayText(_ text: String?) -> String? {
       guard let text, !text.isEmpty else { return nil }
       let visible = text.unicodeScalars.filter { scalar in
         switch scalar.value {

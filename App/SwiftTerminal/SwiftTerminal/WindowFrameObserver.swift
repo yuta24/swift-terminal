@@ -4,6 +4,7 @@ import SwiftUI
 /// ウィンドウフレーム（位置・サイズ）の変更を監視し報告する NSView。
 final class WindowFrameObserverView: NSView {
   var onFrameChange: ((CGRect) -> Void)?
+  var onWindowAttached: ((NSWindow) -> Void)?
   var savedFrame: CGRect?
   nonisolated(unsafe) private var observers: [any NSObjectProtocol] = []
   private var didRestoreFrame = false
@@ -25,6 +26,7 @@ final class WindowFrameObserverView: NSView {
     }
 
     onFrameChange?(window.frame)
+    onWindowAttached?(window)
 
     for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
       let obs = NotificationCenter.default.addObserver(
@@ -67,6 +69,9 @@ struct WindowFrameObserver: NSViewRepresentable {
     view.savedFrame = coordinator.consumeSavedFrame(for: windowID)
     view.onFrameChange = { [weak coordinator, windowID] frame in
       coordinator?.updateWindowFrame(frame, for: windowID)
+    }
+    view.onWindowAttached = { [weak coordinator, windowID] window in
+      coordinator?.terminalWindowDidAttach(window, id: windowID)
     }
     return view
   }

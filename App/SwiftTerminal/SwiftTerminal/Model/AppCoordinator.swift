@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Terminal
+import UserNotifications
 
 /// アプリケーション全体のウィンドウとセッションを管理するコーディネーター。
 ///
@@ -27,6 +28,8 @@ final class AppCoordinator {
   var sessionPersistenceEnabled = true
   /// Rex タブごとのコントローラー（タブ ID がキー）。
   private var rexControllers: [UUID: RexTabController] = [:]
+  @ObservationIgnored private var agentStatusNotifier: AgentStatusNotifier?
+  @ObservationIgnored private var pendingAgentNotification: AgentNotificationTarget?
 
   /// 新しいウィンドウモデルを作成し、管理下に追加する。
   /// - Returns: 作成された ``WindowModel``。
@@ -35,6 +38,7 @@ final class AppCoordinator {
     if let existing = windowModels[id] { return existing }
     let model = WindowModel(id: id)
     model.remoteHandler = self
+    model.agentStatusNotifier = agentStatusNotifier
     windowModels[model.id] = model
     windowOrder.append(model.id)
     return model
@@ -43,6 +47,7 @@ final class AppCoordinator {
   /// 指定されたウィンドウを管理から除去する。
   /// - Parameter id: 除去するウィンドウの ID。
   func removeWindow(_ id: UUID) {
+    if pendingAgentNotification?.windowID == id { pendingAgentNotification = nil }
     containers.removeValue(forKey: id)
     windowFrames.removeValue(forKey: id)
     savedWindowFrames.removeValue(forKey: id)
@@ -50,6 +55,11 @@ final class AppCoordinator {
     guard let model = windowModels.removeValue(forKey: id) else { return }
     let sessionIDs = Set(model.sessions.map(\.id))
     for sessionID in sessionIDs {
+      if let agentStatusNotifier {
+        for paneID in model.splitTrees[sessionID]?.allLeafIDs ?? [sessionID] {
+          agentStatusNotifier.close(.init(windowID: id, paneID: paneID))
+        }
+      }
       remoteTabClosed(sessionID)
       if let view = pendingTransfers.removeValue(forKey: sessionID) {
         view.teardown()
@@ -66,6 +76,64 @@ final class AppCoordinator {
     guard let keyWindow = NSApp?.keyWindow else { return nil }
     let id = containers.first { $0.value.value?.window === keyWindow }?.key
     return id.flatMap(windowModel(for:))
+  }
+
+  func configureAgentNotifications(
+    settings: AppSettings,
+    center: any AgentNotificationCenter = UNUserNotificationCenter.current(),
+    clock: AgentNotificationClock = .continuous,
+    isAppActive: @escaping () -> Bool = { NSApp?.isActive == true },
+    isKeyWindow: ((UUID) -> Bool)? = nil
+  ) {
+    agentStatusNotifier = AgentStatusNotifier(center: center, clock: clock) { [weak self] target in
+      guard let self, let model = windowModels[target.windowID],
+            let windowIndex = windowOrder.firstIndex(of: target.windowID),
+            let tabID = model.paneSessionID(for: target.paneID),
+            let tabIndex = model.sessions.firstIndex(where: { $0.id == tabID }) else { return nil }
+      let windowIsKey = isKeyWindow?(target.windowID) ??
+        (containers[target.windowID]?.value?.window?.isKeyWindow == true)
+      return AgentNotificationPolicy.Context(
+        isFocused: isAppActive() && windowIsKey && model.isLeafActiveAndFocused(target.paneID),
+        settings: settings.agentNotifications,
+        origin: "Window \(windowIndex + 1) · Tab \(tabIndex + 1)",
+        tabName: model.sessions[tabIndex].title,
+        paneName: model.sidebarPaneTitle(for: target.paneID)
+      )
+    }
+  }
+
+  func openAgentNotification(
+    _ target: AgentNotificationTarget,
+    activate: () -> Void = { NSApp?.activate() },
+    showWindow: ((UUID) -> Void)? = nil
+  ) {
+    activate()
+    pendingAgentNotification = nil
+    guard let model = windowModels[target.windowID], model.paneSessionID(for: target.paneID) != nil else { return }
+    if let showWindow {
+      showWindow(target.windowID)
+    } else if let window = containers[target.windowID]?.value?.window {
+      presentAgentNotificationWindow(window)
+    } else {
+      pendingAgentNotification = target
+    }
+    model.selectPane(target.paneID)
+  }
+
+  func terminalWindowDidAttach(_ window: NSWindow, id: UUID) {
+    terminalWindowDidAttach(id: id) { presentAgentNotificationWindow(window) }
+  }
+
+  func terminalWindowDidAttach(id: UUID, present: () -> Void) {
+    guard let target = pendingAgentNotification, target.windowID == id else { return }
+    pendingAgentNotification = nil
+    guard windowModels[id]?.paneSessionID(for: target.paneID) != nil else { return }
+    present()
+  }
+
+  private func presentAgentNotificationWindow(_ window: NSWindow) {
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    window.makeKeyAndOrderFront(nil)
   }
 
   /// 指定されたセッションを含むウィンドウモデルを検索して返す。
@@ -144,9 +212,16 @@ final class AppCoordinator {
     for (leafID, title) in transferredTitles {
       destModel.storeLeafTitle(title, for: leafID)
     }
+    for leafID in leafIDs {
+      let source = AgentNotificationTarget(windowID: sourceWindowID, paneID: leafID)
+      if destModel.paneSessionID(for: leafID) == sessionID {
+        agentStatusNotifier?.transfer(source, to: .init(windowID: destWindowID, paneID: leafID))
+      } else {
+        agentStatusNotifier?.close(source)
+      }
+    }
     for (leafID, records) in transferredStatuses {
       destModel.updateProgramStatus(records, for: leafID)
-      if destModel.isLeafActiveAndFocused(leafID) { destModel.acknowledgeProgramStatus(for: leafID) }
     }
   }
 }
@@ -189,9 +264,10 @@ extension AppCoordinator {
       }
       let model = WindowModel(restoring: validated)
       model.remoteHandler = self
+      model.agentStatusNotifier = agentStatusNotifier
       windowModels[model.id] = model
-      startRemoteTabs(in: model)
       windowOrder.append(model.id)
+      startRemoteTabs(in: model)
       if let frame = validated.frame {
         savedWindowFrames[model.id] = frame
       }
@@ -204,6 +280,7 @@ extension AppCoordinator {
   func beginTermination() {
     saveState()
     isTerminating = true
+    agentStatusNotifier?.stop()
   }
 
   /// 現在の状態を即座に保存する。全ウィンドウが閉じた場合は保存ファイルを削除する。

@@ -55,7 +55,7 @@ extension WindowModel {
     )
   }
 
-  private func sidebarPaneTitle(for leafID: UUID) -> String {
+  func sidebarPaneTitle(for leafID: UUID) -> String {
     if let title = leafTitles[leafID] { return title }
     if let pwd = leafWorkingDirectories[leafID], !pwd.isEmpty {
       return (pwd as NSString).lastPathComponent
