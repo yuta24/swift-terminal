@@ -4,6 +4,18 @@ import Foundation
 public enum ModLimits {
   public static let time: Duration = .milliseconds(100)
   public static let pendingActions = 128
+  public static let inputBytes = 4 * 1024
+  public static let codeBytes = 1024 * 1024
+  public static let codeRenderBytes = 4 * 1024 * 1024
+  public static let execTimeout: Duration = .seconds(10)
+  static let execMaximumTimeoutMilliseconds = 60000.0
+  static let execOutputBytes = 1024 * 1024
+  static let execDeclarations = 8
+  static let concurrentExecs = 4
+  public static func clampInput(_ text: String) -> String {
+    clampUTF8(text, limit: inputBytes)
+  }
+
   static let consecutiveTimeouts = 3
   static let memoryBytes = 32 * 1024 * 1024
   // GCD workers have about 512 KiB on macOS. Leave room for Swift and native calls.
@@ -55,25 +67,34 @@ public actor ModRuntime {
   private let presentationOutput: AsyncStream<Presentation>.Continuation
 
   private let modID: String
+  private let exec: ModExec?
   private let timeLimit: Duration
+  private let javascriptNow: @Sendable () -> ContinuousClock.Instant
   private let didFreeVM: (@Sendable () -> Void)?
   private var state: ModState
   private var presentation = Presentation(node: nil, overlay: nil, error: nil)
   private var vm: QuickJSVM?
   private var timerTasks: [Int32: Task<Void, Never>] = [:]
+  private var execTasks: [UUID: Task<Void, Never>] = [:]
+  private var stoppingExecs: [Task<Void, Never>] = []
   private var renderTask: Task<Void, Never>?
   private var timeouts = 0
   private var started = false
   private var closed = false
 
-  public init(modID: String, state: ModState, timeLimit: Duration = ModLimits.time) {
-    self.init(modID: modID, state: state, timeLimit: timeLimit, didFreeVM: nil)
+  public init(modID: String, state: ModState, timeLimit: Duration = ModLimits.time, exec: ModExec? = nil) {
+    self.init(modID: modID, state: state, timeLimit: timeLimit, exec: exec, didFreeVM: nil)
   }
 
-  init(modID: String, state: ModState, timeLimit: Duration, didFreeVM: (@Sendable () -> Void)?) {
+  init(
+    modID: String, state: ModState, timeLimit: Duration, exec: ModExec? = nil, didFreeVM: (@Sendable () -> Void)?,
+    javascriptNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+  ) {
     self.modID = modID
     self.state = state
     self.timeLimit = timeLimit
+    self.javascriptNow = javascriptNow
+    self.exec = exec
     self.didFreeVM = didFreeVM
     (nodes, nodeOutput) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     (effects, effectOutput) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(ModLimits.pendingEffects))
@@ -81,7 +102,7 @@ public actor ModRuntime {
   }
 
   isolated deinit {
-    close()
+    beginClose()
   }
 
   public func start(source: String, filename: String = "main.js") {
@@ -92,7 +113,9 @@ public actor ModRuntime {
         effectOutput.yield(effect)
         updates.send(.effect(effect))
       }
-      let vm = try QuickJSVM(modID: modID, timeLimit: timeLimit, emitEffect: emitEffect, didFree: didFreeVM)
+      let vm = try QuickJSVM(
+        modID: modID, timeLimit: timeLimit, emitEffect: emitEffect, didFree: didFreeVM, exec: exec, now: javascriptNow
+      )
       try vm.bounded { try vm.installAPI() }
       self.vm = vm
     } catch {
@@ -156,13 +179,33 @@ public actor ModRuntime {
     finishInput(result)
   }
 
+  public func input(
+    _ action: ModNode.InputAction, path: [UInt32], text: String, revision: UInt64, overlayID: UUID? = nil
+  ) {
+    if let overlayID, presentation.overlay?.id != overlayID { return }
+    let overlay = overlayID != nil
+    guard vm?.hasInput(path, overlay: overlay) == true else { return }
+    let result = invoke { vm in
+      try vm.input(action, path: path, text: ModLimits.clampInput(text), revision: revision, overlay: overlay)
+    }
+    finishInput(result)
+  }
+
   public func dismissOverlay(_ id: UUID) {
     guard presentation.overlay?.id == id else { return }
     vm?.bridge.dismissOverlay(id)
     finishInput(.succeeded)
   }
 
-  public func close() {
+  public func close() async {
+    beginClose()
+    for task in stoppingExecs {
+      await task.value
+    }
+    stoppingExecs.removeAll()
+  }
+
+  private func beginClose() {
     guard !closed else { return }
     closed = true
     stopVM()
@@ -221,7 +264,7 @@ extension ModRuntime {
     guard let id = vm?.bridge.overlay?.id else { return .succeeded }
     let result = invoke(resetsTimeouts: false) { vm in
       guard let overlay = vm.bridge.overlay else { throw ModFailure("No overlay render function is registered.") }
-      return try (vm.render(overlay.renderer, state: state), overlay.options)
+      return try (vm.render(overlay.renderer, state: state, overlay: true), overlay.options)
     } receive: { vm, output in
       guard vm.bridge.overlay?.id == id else { return }
       let (render, options) = output
@@ -277,7 +320,12 @@ extension ModRuntime {
         ? "Mod stopped after \(limit) consecutive timeouts. Reload Mods to restart it."
         : "JavaScript timed out."
       publishError(message)
-      if stopped { stopVM() } else { updateTimers(vm.bridge.timers) }
+      if stopped {
+        stopVM()
+      } else {
+        updateTimers(vm.bridge.timers)
+        launchExecs(vm.bridge)
+      }
       return .interrupted
     } catch {
       publishError(error.localizedDescription)
@@ -285,6 +333,7 @@ extension ModRuntime {
     }
     if resetsTimeouts { timeouts = 0 }
     updateTimers(vm.bridge.timers)
+    launchExecs(vm.bridge)
     return result
   }
 
@@ -312,6 +361,12 @@ extension ModRuntime {
   }
 
   private func stopVM() {
+    vm?.bridge.stopExec()
+    for task in execTasks.values {
+      task.cancel()
+    }
+    stoppingExecs.append(contentsOf: execTasks.values)
+    execTasks.removeAll()
     if let vm, presentation.overlay != nil {
       vm.bridge.stopOverlay()
       removeOverlay()
@@ -333,5 +388,33 @@ extension ModRuntime {
     }
     timerTasks.removeAll()
     vm = nil
+  }
+}
+
+extension ModRuntime {
+  private func launchExecs(_ bridge: QuickJSBridge) {
+    guard let exec else { return }
+    for (id, request) in bridge.takeExecRequests() {
+      execTasks[id] = Task.detached { [weak self] in
+        let result: Result<ModExecResult, ModFailure>
+        do {
+          try Task.checkCancellation()
+          guard exec.isApproved() else { throw ModFailure("Exec is not approved. Open Settings → Mods.") }
+          result = try await .success(exec.run(request))
+        } catch {
+          result = .failure(ModFailure(error.localizedDescription))
+        }
+        guard !Task.isCancelled else { return }
+        await self?.execFinished(id, result: result)
+      }
+    }
+  }
+
+  private func execFinished(_ id: UUID, result: Result<ModExecResult, ModFailure>) {
+    guard execTasks.removeValue(forKey: id) != nil else { return }
+    let invocation = invoke { vm in
+      try vm.completeExec(id, result: result)
+    }
+    finishInput(invocation)
   }
 }

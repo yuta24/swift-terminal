@@ -47,6 +47,9 @@ import UserNotifications
             appDelegate.onTerminate = {
               sett.flushPendingSave()
               coord.beginTermination()
+              for window in coord.windowModels.values {
+                window.modHost.close()
+              }
             }
             if settings.restoreSession, var adjusted = SessionStore.load() {
               adjusted.windows.removeAll { $0.sessions.isEmpty }
@@ -71,7 +74,7 @@ import UserNotifications
       coordinator.saveState()
     }
     .onChange(of: settings.loadMods, initial: true) { _, enabled in
-      modLibrary.setEnabled(enabled)
+      modLibrary.setEnabled(enabled, settings: settings)
     }
     .commands {
       CommandGroup(replacing: .newItem) {
@@ -213,14 +216,21 @@ import UserNotifications
 /// アプリケーション終了時にウィンドウ閉鎖前の状態を保存するデリゲート。
 class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
   var onTerminate: (() -> Void)?
+  private var isTerminating = false
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     UNUserNotificationCenter.current().delegate = self
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard !isTerminating else { return .terminateLater }
+    isTerminating = true
     onTerminate?()
-    return .terminateNow
+    ModTermination.waitForCleanup(
+      shutdown: { await ModProcessRunner.shutdownAppProcesses() },
+      reply: { sender.reply(toApplicationShouldTerminate: true) }
+    )
+    return .terminateLater
   }
 
   func userNotificationCenter(

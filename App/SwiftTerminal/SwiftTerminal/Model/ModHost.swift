@@ -41,26 +41,30 @@ final class ModHost {
   private(set) var overlay: Overlay?
   private var mods: [String: Panel] = [:]
   private(set) var toast: String?
+  private(set) var execNotice: String?
   private weak var model: WindowModel?
   private let timeLimit: Duration
+  private let runner: ModProcessRunner
   @ObservationIgnored var suspendTerminalFocus: (() -> Void)?
   @ObservationIgnored var restoreTerminalFocus: ((Pane) -> Void)?
   @ObservationIgnored private(set) var capturesFocus = false
   @ObservationIgnored private var entries: [String: Entry] = [:]
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private var stateTask: Task<Void, Never>?
+  @ObservationIgnored private var execNoticeTask: Task<Void, Never>?
   @ObservationIgnored private var toastTask: Task<Void, Never>?
 
-  init(model: WindowModel, timeLimit: Duration = ModLimits.time) {
+  init(model: WindowModel, timeLimit: Duration = ModLimits.time, runner: ModProcessRunner = ModProcessRunner()) {
     self.model = model
     self.timeLimit = timeLimit
+    self.runner = runner
   }
 
   isolated deinit {
     stopWork()
   }
 
-  func apply(_ snapshot: ModLoader.Snapshot?) {
+  func apply(_ snapshot: ModLoader.Snapshot?, settings: AppSettings? = nil) {
     reset(restoringFocus: true)
     guard let model, let snapshot, !snapshot.scripts.isEmpty else { return }
     let all = snapshot.scripts.map { Panel(manifest: $0.manifest, generation: generation) }
@@ -68,7 +72,11 @@ final class ModHost {
     panels = all.filter { $0.manifest.place != .none }
     let state = observeState(generation: generation, model: model)
     for (script, panel) in zip(snapshot.scripts, all) {
-      start(script, panel: panel, state: state)
+      start(script, panel: panel, state: state, approval: settings?.modExecGate)
+    }
+    if let settings, let message = settings.takeExecNotice(for: all.map(\.manifest)) {
+      showExecNotice(message)
+      SettingsStore.save(settings.snapshot())
     }
   }
 
@@ -81,6 +89,7 @@ final class ModHost {
     generation = UUID()
     stopWork()
     toast = nil
+    execNotice = nil
     panels.removeAll()
     mods.removeAll()
   }
@@ -90,6 +99,8 @@ final class ModHost {
     stateTask = nil
     toastTask?.cancel()
     toastTask = nil
+    execNoticeTask?.cancel()
+    execNoticeTask = nil
     for entry in entries.values {
       entry.input.finish()
       entry.tasks.forEach { $0.cancel() }
@@ -116,10 +127,18 @@ final class ModHost {
     }
   }
 
-  private func start(_ script: ModLoader.Script, panel: Panel, state: ModState) {
+  private func start(
+    _ script: ModLoader.Script, panel: Panel, state: ModState, approval: ModExecApprovalGate?
+  ) {
     let id = panel.id
     let generation = panel.generation
-    let runtime = ModRuntime(modID: id, state: state, timeLimit: timeLimit)
+    let manifest = script.manifest
+    let isApproved: @Sendable () -> Bool = { approval?.allows(manifest) == true }
+    let exec = ModExec(programs: manifest.exec, isApproved: isApproved, run: { [weak model, runner] request in
+      let cwd = await model?.modWorkingDirectory
+      return try await runner.run(request, defaultWorkingDirectory: cwd, isApproved: isApproved)
+    })
+    let runtime = ModRuntime(modID: id, state: state, timeLimit: timeLimit, exec: exec)
     let input = ModInputBuffer()
     let inputTask = Task {
       guard !Task.isCancelled else { return }
@@ -131,6 +150,8 @@ final class ModHost {
           case let .state(state): await runtime.updateState(state)
           case let .event(event): await runtime.deliver(event)
           case let .click(handler): await runtime.click(handler)
+          case let .input(action, path, text, revision, overlayID):
+            await runtime.input(action, path: path, text: text, revision: revision, overlayID: overlayID)
           case let .dismissOverlay(id): await runtime.dismissOverlay(id)
           }
         }
@@ -163,12 +184,18 @@ final class ModHost {
     case .error:
       break // The presentation stream orders errors with successful renders.
     case let .toast(message):
-      toast = message
-      toastTask?.cancel()
-      toastTask = Task { [weak self] in
-        do { try await Task.sleep(for: .seconds(2)) } catch { return }
-        self?.toast = nil
-      }
+      showToast(message)
+    case let .open(target):
+      ModFileOpener.perform(target)
+    }
+  }
+
+  private func showToast(_ message: String) {
+    toast = message
+    toastTask?.cancel()
+    toastTask = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(2)) } catch { return }
+      self?.toast = nil
     }
   }
 
@@ -197,6 +224,39 @@ final class ModHost {
 }
 
 extension ModHost {
+  private func showExecNotice(_ message: String) {
+    execNotice = message
+    execNoticeTask?.cancel()
+    execNoticeTask = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(6)) } catch { return }
+      self?.execNotice = nil
+    }
+  }
+
+  var focusedPane: Pane? {
+    guard let model, let tab = model.selectedSessionID else { return nil }
+    return Pane(tab: tab, leaf: model.focusedLeaf(for: tab))
+  }
+
+  func dismissPanelInput(returningTo pane: Pane?) {
+    guard !capturesFocus else { return }
+    if let pane, pane != focusedPane {
+      model?.selectPane(pane.leaf)
+      if focusedPane == pane { return }
+    }
+    if let focusedPane { restoreTerminalFocus?(focusedPane) }
+  }
+
+  func input(_ event: ModInputBuffer.Input, panel: Panel) {
+    guard panel.generation == generation else { return }
+    entries[panel.id]?.input.send(event)
+  }
+
+  func input(_ event: ModInputBuffer.Input, overlay id: UUID) {
+    guard let overlay, overlay.content.id == id else { return }
+    entries[overlay.modID]?.input.send(event)
+  }
+
   func error(for modID: String) -> String? {
     mods[modID]?.error
   }
@@ -242,7 +302,6 @@ extension ModHost {
   private func hideOverlay(restoringFocus: Bool) {
     overlay = nil
     capturesFocus = false
-    guard restoringFocus, let model, let tab = model.selectedSessionID else { return }
-    restoreTerminalFocus?(Pane(tab: tab, leaf: model.focusedLeaf(for: tab)))
+    if restoringFocus, let focusedPane { restoreTerminalFocus?(focusedPane) }
   }
 }

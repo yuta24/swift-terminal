@@ -42,7 +42,7 @@ private struct ModsTab: View {
             Text("No mods found").foregroundStyle(.secondary)
           }
           ForEach(snapshot.scripts, id: \.manifest.id) { script in
-            Text(script.manifest.name)
+            ModSettingsRow(manifest: script.manifest, settings: settings)
             ForEach(coordinator.windowModels.values.sorted { $0.id.uuidString < $1.id.uuidString }) { window in
               if let error = window.modHost.error(for: script.manifest.id) {
                 Text("\(window.activeTitle): \(error)")
@@ -63,6 +63,32 @@ private struct ModsTab: View {
     }
     .formStyle(.grouped)
     .onChange(of: settings.loadMods) { _, _ in settings.saveOnly() }
+  }
+}
+
+private struct ModSettingsRow: View {
+  let manifest: ModManifest
+  let settings: AppSettings
+
+  var body: some View {
+    let approved = settings.isExecApproved(manifest)
+    HStack {
+      VStack(alignment: .leading) {
+        Text(manifest.name)
+        if !manifest.exec.isEmpty {
+          Text(manifest.exec.joined(separator: ", "))
+            .font(.caption.monospaced())
+            .foregroundStyle(.secondary)
+        }
+      }
+      Spacer()
+      if !manifest.exec.isEmpty {
+        Button(approved ? "Revoke" : "Allow") {
+          settings.setExecApproval(!approved, for: manifest)
+          SettingsStore.save(settings.snapshot())
+        }
+      }
+    }
   }
 }
 

@@ -51,7 +51,7 @@ struct ModTimeoutTests {
       while (true) {}
     }));
     """)
-    guard case let .button(_, id) = await nodes.next() else {
+    guard case let .button(_, id, _) = await nodes.next() else {
       Issue.record("Expected a button.")
       await runtime.close()
       return

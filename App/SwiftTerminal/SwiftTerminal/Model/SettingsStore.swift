@@ -10,24 +10,20 @@ enum SettingsStore {
       .appendingPathComponent(".config/swiftterminal", isDirectory: true)
   }
 
-  private static var fileURL: URL {
-    directoryURL.appendingPathComponent("config.json")
-  }
-
   static var modsDirectoryURL: URL {
     directoryURL.appendingPathComponent("mods", isDirectory: true)
   }
 
   /// 設定を JSON ファイルに保存する。
-  static func save(_ snapshot: SettingsSnapshot) {
+  static func save(_ snapshot: SettingsSnapshot, in directory: URL = directoryURL) {
     do {
       try FileManager.default.createDirectory(
-        at: directoryURL, withIntermediateDirectories: true
+        at: directory, withIntermediateDirectories: true
       )
       let encoder = JSONEncoder()
       encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
       let data = try encoder.encode(snapshot)
-      try data.write(to: fileURL, options: .atomic)
+      try data.write(to: directory.appendingPathComponent("config.json"), options: .atomic)
     } catch {
       print("[SettingsStore] save failed: \(error)")
     }
@@ -35,7 +31,8 @@ enum SettingsStore {
 
   /// JSON ファイルから設定を読み込む。
   /// ファイルが存在しない場合やバージョン不一致の場合は `nil` を返す。
-  static func load() -> SettingsSnapshot? {
+  static func load(from directory: URL = directoryURL) -> SettingsSnapshot? {
+    let fileURL = directory.appendingPathComponent("config.json")
     guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
     do {
       let data = try Data(contentsOf: fileURL)

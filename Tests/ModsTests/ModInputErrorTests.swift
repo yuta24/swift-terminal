@@ -43,7 +43,7 @@ struct ModInputErrorTests {
     case .event:
       await runtime.deliver(.commandFinished(paneId: "p", exitCode: 1, durationMs: 1))
     case .click:
-      guard case let .button(_, id) = await presentations.next()?.node else {
+      guard case let .button(_, id, _) = await presentations.next()?.node else {
         Issue.record("Expected a clickable panel.")
         await runtime.close()
         return
@@ -66,7 +66,7 @@ struct ModInputErrorTests {
   }
 
   private func buttonLabel(_ presentation: ModRuntime.Presentation) -> String? {
-    guard case let .button(label, _) = presentation.node else { return nil }
+    guard case let .button(label, _, _) = presentation.node else { return nil }
     return label
   }
 }

@@ -1,3 +1,4 @@
+import Foundation
 import Mods
 import SwiftUI
 
@@ -10,7 +11,7 @@ struct ModPanelGroup: View {
     ForEach(host.panels.filter { $0.manifest.place == placement }) { panel in
       let size = panel.manifest.size.map { CGFloat($0) }
       Divider()
-      ModPanelView(panel: panel) { host.click($0, panel: panel) }
+      ModPanelView(panel: panel, host: host)
         .frame(
           width: placement == .right ? size : nil,
           height: placement == .bottom ? size : nil
@@ -23,25 +24,34 @@ struct ModToastView: View {
   let host: ModHost
 
   var body: some View {
-    if let toast = host.toast {
-      Text(toast)
-        .padding(8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-        .padding(8)
-        .allowsHitTesting(false)
+    VStack(spacing: 0) {
+      if let notice = host.execNotice { message(notice) }
+      if let toast = host.toast { message(toast) }
     }
+    .allowsHitTesting(false)
+  }
+
+  private func message(_ text: String) -> some View {
+    Text(text)
+      .padding(8)
+      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+      .padding(8)
   }
 }
 
 struct ModPanelView: View {
   let panel: ModHost.Panel
-  let click: (UInt64) -> Void
+  let host: ModHost
 
   var body: some View {
-    ScrollView([.vertical, .horizontal]) {
+    ModSurface(node: panel.node) {
       VStack(alignment: .leading, spacing: 4) {
         if let node = panel.node {
-          ModNodeView(node: node, click: click)
+          ModNodeView(node: node, actions: ModNodeActions(
+            send: { host.input($0, panel: panel) },
+            focusedPane: { host.focusedPane },
+            escape: { host.dismissPanelInput(returningTo: $0) }
+          ))
         }
         if let error = panel.error {
           Text(error)
@@ -56,27 +66,81 @@ struct ModPanelView: View {
   }
 }
 
+/// Scroll and code nodes need a bounded viewport. Older trees keep their surface scrolling.
+struct ModSurface<Content: View>: View {
+  let node: ModNode?
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    if node?.containsViewport == true {
+      content()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    } else {
+      ScrollView([.vertical, .horizontal]) { content() }
+    }
+  }
+}
+
+extension ModNode {
+  fileprivate var containsViewport: Bool {
+    switch self {
+    case .scroll, .code: true
+    case let .box(_, _, _, _, children): children.contains(where: \.containsViewport)
+    case .text, .button, .input: false
+    }
+  }
+}
+
+struct ModNodeActions {
+  var overlayID: UUID?
+  let send: (ModInputBuffer.Input) -> Void
+  var focusedPane: () -> ModHost.Pane? = { nil }
+  let escape: (ModHost.Pane?) -> Void
+}
+
 struct ModNodeView: View {
   let node: ModNode
-  var overlay = false
-  let click: (UInt64) -> Void
+  let actions: ModNodeActions
 
   var body: some View {
     switch node {
     case let .box(direction, gap, padding, align, children):
       box(direction, gap: gap, align: align, children: children)
         .padding(padding)
-    case let .text(value, style, color):
+    case let .text(value, style, color, lineLimit):
       Text(value)
         .font(font(style))
         .foregroundStyle(textColor(color))
-    case let .button(label, handler):
-      Button(label) { click(handler) }
-        .onKeyPress(.return) {
-          guard overlay else { return .ignored }
-          click(handler)
-          return .handled
-        }
+        .lineLimit(lineLimit)
+    case let .button(label, handler, style):
+      button(label, handler: handler, style: style)
+    case let .input(input):
+      ModInputView(input: input, actions: actions)
+        .frame(minWidth: 100, idealWidth: 180)
+        .fixedSize(horizontal: false, vertical: true)
+    case let .scroll(maxHeight, children):
+      ScrollView(.vertical) {
+        LazyVStack(alignment: .leading) { rows(children) }
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .frame(maxHeight: maxHeight ?? .infinity)
+    case let .code(code, language):
+      ModCodeView(code: code, language: language)
+    }
+  }
+
+  @ViewBuilder
+  private func button(_ label: String, handler: UInt64, style: ModNode.ButtonStyle?) -> some View {
+    let button = Button(label) { actions.send(.click(handler)) }
+      .onKeyPress(.return) {
+        guard actions.overlayID != nil else { return .ignored }
+        actions.send(.click(handler))
+        return .handled
+      }
+    switch style {
+    case .plain: button.buttonStyle(.plain)
+    case .bordered: button.buttonStyle(.bordered)
+    case nil: button
     }
   }
 
@@ -87,10 +151,12 @@ struct ModNodeView: View {
     case .row: AnyLayout(HStackLayout(alignment: vertical(align), spacing: gap))
     case .column: AnyLayout(VStackLayout(alignment: horizontal(align), spacing: gap))
     }
-    return layout {
-      ForEach(Array(children.enumerated()), id: \.offset) { _, child in
-        Self(node: child, overlay: overlay, click: click)
-      }
+    return layout { rows(children) }
+  }
+
+  private func rows(_ children: [ModNode]) -> some View {
+    ForEach(Array(children.enumerated()), id: \.offset) { _, child in
+      Self(node: child, actions: actions)
     }
   }
 
@@ -125,6 +191,9 @@ struct ModNodeView: View {
     case .accent: .accentColor
     case .red: .red
     case .green: .green
+    case .yellow: .yellow
+    case .blue: .blue
+    case .purple: .purple
     }
   }
 }

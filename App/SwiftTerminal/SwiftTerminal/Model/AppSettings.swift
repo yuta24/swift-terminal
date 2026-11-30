@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Terminal
 
 /// アプリケーション全体の設定を表すモデル。
@@ -24,6 +25,12 @@ final class AppSettings {
   /// スクロールバーを表示するかどうか。
   var showScrollbar: Bool = true
   var loadMods = true
+  @ObservationIgnored let modExecGate = ModExecApprovalGate()
+  var modExecApprovals: [String: [String]] = [:] {
+    didSet { modExecGate.replace(with: modExecApprovals) }
+  }
+
+  var modExecNotices: [String: [String]] = [:]
 
   private var applyTask: Task<Void, Never>?
   private var saveOnlyTask: Task<Void, Never>?
@@ -46,6 +53,9 @@ final class AppSettings {
     notifyAfterSeconds = snapshot.notifyAfterSeconds
     showScrollbar = snapshot.showScrollbar ?? true
     loadMods = snapshot.loadMods ?? true
+    modExecApprovals = snapshot.modExecApprovals ?? [:]
+    modExecNotices = snapshot.modExecNotices ?? [:]
+    modExecGate.replace(with: modExecApprovals)
   }
 
   func snapshot() -> SettingsSnapshot {
@@ -57,7 +67,9 @@ final class AppSettings {
       restoreSession: restoreSession ? true : nil,
       notifyAfterSeconds: notifyAfterSeconds,
       showScrollbar: showScrollbar ? nil : false,
-      loadMods: loadMods ? nil : false
+      loadMods: loadMods ? nil : false,
+      modExecApprovals: modExecApprovals.isEmpty ? nil : modExecApprovals,
+      modExecNotices: modExecNotices.isEmpty ? nil : modExecNotices
     )
   }
 
@@ -163,6 +175,8 @@ struct SettingsSnapshot: Codable {
   var notifyAfterSeconds: Double?
   var showScrollbar: Bool?
   var loadMods: Bool?
+  var modExecApprovals: [String: [String]]?
+  var modExecNotices: [String: [String]]?
 
   enum CodingKeys: String, CodingKey {
     case version
@@ -174,5 +188,7 @@ struct SettingsSnapshot: Codable {
     case notifyAfterSeconds = "notify-after-seconds"
     case showScrollbar = "show-scrollbar"
     case loadMods = "load-mods"
+    case modExecApprovals = "mod-exec-approvals"
+    case modExecNotices = "mod-exec-notices"
   }
 }

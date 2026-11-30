@@ -89,7 +89,7 @@ struct ModOverlayTests {
     });
     """)
     let opened = try #require(await presentations.next()?.overlay)
-    guard case let .button(_, id) = opened.node else {
+    guard case let .button(_, id, _) = opened.node else {
       Issue.record("Expected an overlay button.")
       await runtime.close()
       return

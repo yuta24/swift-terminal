@@ -1,0 +1,8 @@
+{
+  "id": "search",
+  "name": "Search Files",
+  "api": 1,
+  "place": "none",
+  "exec": ["rg"],
+  "keys": [{ "id": "open", "key": "cmd+shift+f", "title": "Search Files" }]
+}

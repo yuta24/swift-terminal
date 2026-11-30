@@ -1,0 +1,1 @@
+{ "id": "git-diff", "name": "Git Diff", "api": 1, "place": "right", "size": 300, "exec": ["git"] }

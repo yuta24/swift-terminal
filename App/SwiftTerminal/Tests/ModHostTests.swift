@@ -18,7 +18,7 @@ struct ModHostTests {
     """))
     try #require(await eventually { host.panels.first?.node != nil })
     let panel = try #require(host.panels.first)
-    guard case let .button(_, newTab) = panel.node else {
+    guard case let .button(_, newTab, _) = panel.node else {
       Issue.record("Expected a new tab button.")
       return
     }
@@ -83,7 +83,7 @@ struct ModHostTests {
     """))
     try #require(await eventually { host.panels.first?.node != nil })
     let old = try #require(host.panels.first)
-    guard case let .button(_, handler) = old.node else {
+    guard case let .button(_, handler, _) = old.node else {
       Issue.record("Expected the old button.")
       return
     }
@@ -171,8 +171,8 @@ struct ModHostTests {
     return host
   }
 
-  private func label(_ host: ModHost) -> String? {
-    guard case let .text(text, _, _) = host.panels.first?.node else { return nil }
+  func label(_ host: ModHost) -> String? {
+    guard case let .text(text, _, _, _) = host.panels.first?.node else { return nil }
     return text
   }
 
@@ -188,7 +188,7 @@ struct ModHostTests {
     try await snapshot([Fixture(id: "fixture", source: source)])
   }
 
-  private func snapshot(_ fixtures: [Fixture]) async throws -> ModLoader.Snapshot {
+  func snapshot(_ fixtures: [Fixture]) async throws -> ModLoader.Snapshot {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent(".build/mod-host-\(UUID())")
@@ -212,17 +212,21 @@ struct ModHostTests {
 }
 
 extension ModHostTests {
-  fileprivate struct Fixture {
+  struct Fixture {
     let id: String
     var source = ""
     var place = "right"
     var keys: [String] = []
+    var exec: [String] = []
 
     var manifest: String {
       let keys = keys.enumerated().map { index, key in
         #"{"id":"key-\#(index)","title":"\#(id) \#(index)","key":"\#(key)"}"#
       }.joined(separator: ",")
-      return #"{"id":"\#(id)","name":"\#(id)","api":1,"place":"\#(place)","size":100,"keys":[\#(keys)]}"#
+      let programs = exec.map { #""\#($0)""# }.joined(separator: ",")
+      return """
+      {"id":"\(id)","name":"\(id)","api":1,"place":"\(place)","size":100,"keys":[\(keys)],"exec":[\(programs)]}
+      """
     }
   }
 }
@@ -359,7 +363,7 @@ extension ModHostTests {
     """))
     try #require(await eventually { host.overlay != nil })
     let overlay = try #require(host.overlay?.content)
-    guard case let .button(_, handler) = overlay.node else {
+    guard case let .button(_, handler, _) = overlay.node else {
       Issue.record("Expected an overlay button.")
       return
     }

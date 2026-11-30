@@ -1,6 +1,7 @@
 public enum ModEffect: Equatable, Sendable {
   case run(ModCommand, [String: String])
   case toast(String)
+  case open(ModOpenTarget)
   case error(String)
 }
 
