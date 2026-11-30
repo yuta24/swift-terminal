@@ -49,6 +49,51 @@ private func base64(_ text: String) -> String {
   Data(text.utf8).base64EncodedString()
 }
 
+/// libghostty-vt waits synchronously for a read. Keep that wait off Swift Testing's executor.
+func onClipboardThread<Output: Sendable>(_ operation: @escaping @Sendable () throws -> Output) async throws -> Output {
+  try await withCheckedThrowingContinuation { continuation in
+    Thread.detachNewThread {
+      continuation.resume(with: Result { try operation() })
+    }
+  }
+}
+
+/// Runs the read and its pending action on separate threads, outside Swift Testing's executor.
+func withPendingClipboardRead<Result: Sendable>(
+  _ settings: ClipboardSettings, timeout: TimeInterval,
+  read: @escaping @Sendable (ClipboardGate) throws -> Result,
+  act: @escaping @Sendable (ClipboardGate, ClipboardResponder) -> Void
+) async throws -> Result {
+  let requests = Mutex((responders: [ClipboardResponder](), wasPending: false))
+  let action = DispatchGroup()
+  let gate = ClipboardGate()
+  gate.configure(SessionClipboard(settings: settings, handler: { [weak gate] _, responder in
+    let first = requests.withLock { state in
+      state.responders.append(responder)
+      return state.responders.count == 1
+    }
+    guard first, let gate else { return }
+    // The gate has registered the responder by the time it calls this handler.
+    action.enter()
+    Thread.detachNewThread {
+      defer { action.leave() }
+      let wasPending = !responder.isFinished
+      act(gate, responder)
+      requests.withLock { $0.wasPending = wasPending }
+    }
+  }, timeout: timeout))
+  let output = try await onClipboardThread {
+    defer { action.wait() }
+    return try read(gate)
+  }
+  let (responders, wasPending) = requests.withLock { $0 }
+  let responder = try #require(responders.first)
+  #expect(wasPending)
+  #expect(responder.isFinished)
+  #expect(responders.count == 1)
+  return output
+}
+
 /// A screen with `settings` and `handler`, recording clipboard events and PTY replies.
 private final class Harness {
   let screen: VTScreen
@@ -57,9 +102,13 @@ private final class Harness {
   /// Writes the person allowed later (`ask`), from the answering thread.
   let confirmed = Locked<[String]>([])
 
-  init(_ settings: ClipboardSettings, handler: ClipboardHandler? = nil, timeout: TimeInterval = 5) throws {
+  convenience init(_ settings: ClipboardSettings, handler: ClipboardHandler? = nil, timeout: TimeInterval = 5) throws {
+    try self.init(ClipboardGate(SessionClipboard(settings: settings, handler: handler, timeout: timeout)))
+  }
+
+  init(_ gate: ClipboardGate) throws {
     screen = try VTScreen()
-    screen.clipboard = ClipboardGate(SessionClipboard(settings: settings, handler: handler, timeout: timeout))
+    screen.clipboard = gate
     screen.deliverConfirmedClipboard = { [confirmed] text in confirmed.withLock { $0.append(text) } }
     screen.receive = { [unowned self] event in
       if case let .clipboard(text) = event { copied.append(text) }
@@ -149,13 +198,16 @@ struct ClipboardTests {
     #expect(harness.reply == "\u{1b}]52;c;\u{7}")
   }
 
-  @Test func readTimesOutDenied() throws {
+  @Test func readTimesOutDenied() async throws {
     let recorder = ClipboardRecorder()
-    let harness = try Harness(ClipboardSettings(read: .ask), handler: recorder.handler(nil), timeout: 0.2)
-    let started = Date()
-    harness.screen.feed(osc52("?"))
-    #expect(Date().timeIntervalSince(started) < 3)
-    #expect(harness.reply == "\u{1b}]52;c;\u{7}")
+    let (reply, elapsed) = try await onClipboardThread {
+      let harness = try Harness(ClipboardSettings(read: .ask), handler: recorder.handler(nil), timeout: 0.2)
+      let started = ContinuousClock.now
+      harness.screen.feed(osc52("?"))
+      return (harness.reply, started.duration(to: .now))
+    }
+    #expect(elapsed < .seconds(3))
+    #expect(reply == "\u{1b}]52;c;\u{7}")
     let responder = try #require(recorder.responders.first)
     #expect(responder.isFinished)
     // A late answer is ignored, and a prompt still up learns that it is over.
@@ -165,23 +217,23 @@ struct ClipboardTests {
     #expect(dismissed.withLock { $0 })
   }
 
-  @Test func closingDeniesTheWaitingRead() throws {
-    let recorder = ClipboardRecorder()
-    let harness = try Harness(ClipboardSettings(read: .ask), handler: recorder.handler(nil), timeout: 30)
-    let gate = harness.screen.clipboard
+  @Test func closingDeniesTheWaitingRead() async throws {
     let dismissed = Mutex(false)
-    DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
-      recorder.responders.first?.onFinish { dismissed.withLock { $0 = true } }
+    let (reply, elapsed) = try await withPendingClipboardRead(ClipboardSettings(read: .ask), timeout: 30) { gate in
+      let harness = try Harness(gate)
+      let started = ContinuousClock.now
+      harness.screen.feed(osc52("?"))
+      let result = (harness.reply, started.duration(to: .now))
+      // The closed gate denies later reads without creating a second responder.
+      harness.screen.feed(osc52("?"))
+      return result
+    } act: { gate, responder in
+      responder.onFinish { dismissed.withLock { $0 = true } }
       gate.close()
     }
-    let started = Date()
-    harness.screen.feed(osc52("?"))
-    #expect(Date().timeIntervalSince(started) < 5)
-    #expect(harness.reply == "\u{1b}]52;c;\u{7}")
+    #expect(elapsed < .seconds(5))
+    #expect(reply == "\u{1b}]52;c;\u{7}")
     #expect(dismissed.withLock { $0 })
-    // Closed: later requests are denied without asking.
-    harness.screen.feed(osc52("?"))
-    #expect(recorder.requests.count == 1)
   }
 
   @Test func rexMirrorTakesNoReadsButWrites() throws {
@@ -225,20 +277,17 @@ private final class PTYEvents: Sendable {
     events.withLock { $0.append(event) }
   }
 
-  func wait(timeout: TimeInterval = 5, until predicate: ([SessionEvent]) -> Bool) -> Bool {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-      if predicate(events.withLock { $0 }) { return true }
-      Thread.sleep(forTimeInterval: 0.02)
+  func wait(timeout: Duration = .seconds(5), until predicate: ([SessionEvent]) -> Bool) async -> Bool {
+    await eventually(timeout: timeout) {
+      predicate(events.withLock { $0 })
     }
-    return predicate(events.withLock { $0 })
   }
 }
 
 @Suite("OSC 52 through a PTY")
 struct ClipboardPTYTests {
   /// Runs a bash script that asks for the clipboard and prints the payload of the answer.
-  private func readThroughPTY(_ clipboard: SessionClipboard) throws -> String? {
+  private func readThroughPTY(_ clipboard: SessionClipboard) async throws -> String? {
     let events = PTYEvents()
     let script = "stty -echo -icanon min 1; printf '\\033]52;c;?\\007'; IFS= read -r -d $'\\a' reply; "
       + "printf 'GOT[%s]END' \"${reply#*;c;}\"; exit 0"
@@ -249,7 +298,7 @@ struct ClipboardPTYTests {
     defer { session.close() }
     try session.start(receive: { events.append($0) }, clipboard: clipboard)
     var payload: String?
-    _ = events.wait { events in
+    _ = await events.wait { events in
       for case let .frame(frame) in events {
         let text = frame.rows.map { $0.map(\.text).joined() }.joined()
         if let start = text.range(of: "GOT["), let end = text.range(
@@ -265,23 +314,22 @@ struct ClipboardPTYTests {
     return payload
   }
 
-  @Test func allowedReadAnswersThePTY() throws {
+  @Test func allowedReadAnswersThePTY() async throws {
     let clipboard = SessionClipboard(settings: ClipboardSettings(read: .ask)) { request, responder in
       #expect(request == .read(confirm: true))
-      // Answer later from another thread, as the UI does from main.
-      DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { responder.reply(.text("from mac")) }
+      Thread.detachNewThread { responder.reply(.text("from mac")) }
     }
-    #expect(try readThroughPTY(clipboard) == base64("from mac"))
+    #expect(try await readThroughPTY(clipboard) == base64("from mac"))
   }
 
-  @Test func deniedReadAnswersEmpty() throws {
+  @Test func deniedReadAnswersEmpty() async throws {
     let clipboard = SessionClipboard(settings: ClipboardSettings(read: .deny)) { _, responder in
       responder.reply(.text("leaked"))
     }
-    #expect(try readThroughPTY(clipboard)?.isEmpty == true)
+    #expect(try await readThroughPTY(clipboard)?.isEmpty == true)
   }
 
-  @Test func writeAskKeepsOutputGoingAndCopiesOnceAllowed() throws {
+  @Test func writeAskKeepsOutputGoingAndCopiesOnceAllowed() async throws {
     let responders = Mutex<[ClipboardResponder]>([])
     let clipboard = SessionClipboard(settings: ClipboardSettings(write: .ask)) { request, responder in
       #expect(request == .write("over ssh"))
@@ -295,35 +343,37 @@ struct ClipboardPTYTests {
     let events = PTYEvents()
     try session.start(receive: { events.append($0) }, clipboard: clipboard)
     // Output after the write shows while the question is still open.
-    #expect(events.wait { events in
+    #expect(await events.wait { events in
       events.contains {
         guard case let .frame(frame) = $0 else { return false }
         return frame.rows.first?.map(\.text).joined().hasPrefix("AFTER") == true
       }
     })
-    #expect(!events.wait(timeout: 0.1) { events in
+    #expect(await !events.wait(timeout: .milliseconds(100)) { events in
       events.contains { if case .clipboard = $0 { true } else { false } }
     })
     try #require(responders.withLock { $0.first }).reply(.allowed)
-    #expect(events.wait { events in
+    #expect(await events.wait { events in
       events.contains { if case .clipboard("over ssh") = $0 { true } else { false } }
     })
   }
 
-  @Test func closeWhileAskingDoesNotHang() throws {
-    let asked = DispatchSemaphore(value: 0)
-    let clipboard = SessionClipboard(settings: ClipboardSettings(read: .ask), handler: { _, _ in asked.signal() },
-                                     timeout: 60)
+  @Test func closeWhileAskingDoesNotHang() async throws {
+    let asked = Mutex(false)
+    let handler: ClipboardHandler = { _, _ in
+      asked.withLock { $0 = true }
+    }
+    let clipboard = SessionClipboard(settings: ClipboardSettings(read: .ask), handler: handler, timeout: 60)
     let session = PTYSession(configuration: SessionConfiguration(
       shell: "/bin/sh", arguments: ["sh", "-c", "printf '\\033]52;c;?\\007'; exec sleep 30"],
       environment: ["PATH": "/usr/bin:/bin"]
     ))
     let events = PTYEvents()
     try session.start(receive: { events.append($0) }, clipboard: clipboard)
-    #expect(asked.wait(timeout: .now() + 5) == .success)
+    #expect(await eventually(timeout: .seconds(5)) { asked.withLock { $0 } })
     session.close()
     // The queue was waiting on the answer; closing denies it and the child is reaped.
-    #expect(events.wait { events in events.contains { if case .exited = $0 { true } else { false } } })
+    #expect(await events.wait { events in events.contains { if case .exited = $0 { true } else { false } } })
   }
 }
 
@@ -334,9 +384,9 @@ struct ClipboardWriteAskTests {
     let recorder = ClipboardRecorder()
     // Never answered, and a long timeout: the stream must not wait for it.
     let harness = try Harness(ClipboardSettings(write: .ask), handler: recorder.handler(nil), timeout: 30)
-    let started = Date()
+    let started = ContinuousClock.now
     harness.screen.feed(osc52(base64("later")) + Data("AFTER".utf8))
-    #expect(Date().timeIntervalSince(started) < 1)
+    #expect(started.duration(to: .now) < .seconds(1))
     #expect(recorder.requests == [.write("later")])
     #expect(harness.screen.frame().rows[0].map(\.text).joined().hasPrefix("AFTER"))
     #expect(harness.copied.isEmpty)
@@ -344,17 +394,14 @@ struct ClipboardWriteAskTests {
     #expect(recorder.responders.first?.isFinished == false)
   }
 
-  @Test func writeAskAllowedLaterReachesTheUI() throws {
+  @Test func writeAskAllowedLaterReachesTheUI() async throws {
     let recorder = ClipboardRecorder()
     let harness = try Harness(ClipboardSettings(write: .ask), handler: recorder.handler(nil))
     harness.screen.feed(osc52(base64("yes")))
     let responder = try #require(recorder.responders.first)
-    let answered = DispatchSemaphore(value: 0)
-    DispatchQueue.global().async {
-      responder.reply(.allowed)
-      answered.signal()
-    }
-    #expect(answered.wait(timeout: .now() + 5) == .success)
+    #expect(!responder.isFinished)
+    #expect(harness.confirmed.withLock { $0 }.isEmpty)
+    try await onClipboardThread { responder.reply(.allowed) }
     #expect(harness.confirmed.withLock { $0 } == ["yes"])
     #expect(responder.isFinished)
     // Only through the owner's hop, never synchronously from the feed.
