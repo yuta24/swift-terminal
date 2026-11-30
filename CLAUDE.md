@@ -10,6 +10,13 @@ mise exec -- ./scripts/setup-libghostty.sh --prebuilt
 ./scripts/test.sh Performance
 ```
 
+Set `SIGNING=team`, `SIGNING=adhoc`, or `SIGNING=auto` (the default) to choose how the app is signed. An explicit `CODE_SIGNING_ALLOWED` takes precedence.
+
+Builds use the checkout's `.build/xcode` for DerivedData by default, including
+in CI. The app is under `.build/xcode/Build/Products/<configuration>/` and
+`Built:` prints its absolute path. Set `DERIVED_DATA=xcode` to use Xcode's
+configured DerivedData location (`~/Library/Developer/Xcode/DerivedData` by default).
+
 Do NOT invoke `xcodebuild` directly. Always use `scripts/build.sh`, which preserves
 its exit status and prints diagnostics. `scripts/test.sh` runs `xcrun swift test`
 so Xcode's Swift is used, not a Swiftly or other toolchain `swift` on PATH.

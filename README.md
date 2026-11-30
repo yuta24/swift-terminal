@@ -13,6 +13,17 @@ mise exec -- ./scripts/setup-libghostty.sh
 ./scripts/test.sh
 ```
 
+Local and CI builds use `.build/xcode` for DerivedData by default. The Debug app
+is at `.build/xcode/Build/Products/Debug/SwiftTerminal.app`, and the `Built:` line
+prints its absolute path. Set `DERIVED_DATA=xcode` to use Xcode's configured
+DerivedData location (`~/Library/Developer/Xcode/DerivedData` by default).
+
+Local builds automatically use ad-hoc signing when the project's development
+team has no valid signing certificate with a private key in your keychain.
+With ad-hoc signing, macOS may ask you to grant permissions such as Notifications
+and Accessibility again after each build.
+If team signing fails because your keychain is locked (for example, over SSH), run `SIGNING=adhoc ./scripts/build.sh`.
+
 On pull requests and pushes to `main`, CI sets up the prebuilt libghostty-vt on
 macOS, checks Swift formatting and lint, runs the Swift package tests, and
 builds an unsigned Debug app.
