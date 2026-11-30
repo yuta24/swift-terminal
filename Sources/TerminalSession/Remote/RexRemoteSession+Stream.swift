@@ -160,7 +160,7 @@ extension RexRemoteSession {
     let welcome = try await handshake.value(timeout: 5)
     try ensureOpen(attempt)
     let restored = try await Self.restore(from: bytes)
-    let screen = try VTScreen(adopting: restored.handle)
+    let screen = try VTScreen(adopting: restored.handle, programStatus: programStatus)
     try ensureOpen(attempt)
     openedForTesting?()
     return OpenedStream(attempt: id, screen: screen, nonce: welcome.nonce, consumedBytes: restored.consumedBytes)
@@ -173,6 +173,15 @@ extension RexRemoteSession {
     let screen = opened.screen
     // The screen calls these synchronously from its own methods, which run on the actor.
     screen.receive = { [weak self] event in self?.assumeIsolated { $0.receive?(event) } }
+    screen.scheduleProgramStatus = { [weak self] in
+      self?.assumeIsolated { session in
+        session.programStatus.schedule { delay, work in
+          session.queue.asyncAfter(deadline: .now() + delay, execute: work)
+        } receive: { [weak self] event in
+          self?.assumeIsolated { if !$0.closed { $0.receive?(event) } }
+        }
+      }
+    }
     screen.write = { [weak self] data in self?.assumeIsolated { $0.forward(data) } }
     // The mirror's reply would be dropped and never reach the program (the server's terminal
     // answers it), so the mirror takes no reads. Writes still reach this Mac's clipboard.
@@ -190,6 +199,8 @@ extension RexRemoteSession {
     }
     if !appColors.isEmpty { screen.configureColors(mergedColors()) }
     self.screen = screen
+    // A fresh snapshot contains screen state but cannot restore OSC 7501 reports.
+    if programStatus.update({ $0.clear("") }) { screen.scheduleProgramStatus?() }
     filter = RexStreamFilter(nonce: opened.nonce)
     maxMessageBytes = link.maxMessageBytes
     currentAttempt = attempt.id

@@ -1,9 +1,13 @@
 import Foundation
 
 public actor HerdrCoreSession {
+  typealias ProgramStatusScheduler = @Sendable (DispatchTimeInterval, @escaping @Sendable () -> Void) -> Void
+
   static let gridLimit = 4096
-  let queue = DispatchSerialQueue(label: "swift-terminal.hc.pane")
+  let queue: DispatchSerialQueue
   let clipboard = ClipboardGate()
+  private let programStatus = ProgramStatusUpdates()
+  private let scheduleProgramStatus: ProgramStatusScheduler
   let client: HerdrCoreClient
   let reference: HerdrCoreReference
   var screen: VTScreen?
@@ -24,8 +28,17 @@ public actor HerdrCoreSession {
   private(set) var reportedSize: (Int, Int)?
 
   public init(reference: HerdrCoreReference, restoring: Bool = false) {
+    self.init(reference: reference, restoring: restoring, scheduleProgramStatus: nil)
+  }
+
+  init(reference: HerdrCoreReference, restoring: Bool = false, scheduleProgramStatus: ProgramStatusScheduler?) {
+    let queue = DispatchSerialQueue(label: "swift-terminal.hc.pane")
+    self.queue = queue
     self.reference = reference
     self.restoring = restoring
+    self.scheduleProgramStatus = scheduleProgramStatus ?? { delay, work in
+      queue.asyncAfter(deadline: .now() + delay, execute: work)
+    }
     client = HerdrCoreClient.shared(path: reference.socketPath)
   }
 
@@ -69,6 +82,8 @@ public actor HerdrCoreSession {
     case let .reportedSize(cols, rows):
       // The authoritative output boundary is the observer's in-stream RESIZE.
       reportedSize = (cols, rows)
+    case let .programStatus(records):
+      updateProgramStatus(records)
     case let .grid(cols, rows):
       guard acceptGrid(columns: cols, rows: rows) else { return }
       do {
@@ -102,15 +117,27 @@ public actor HerdrCoreSession {
     case .restarted:
       begin()
     case let .exited(code):
-      hasExited = true
-      if let screen { receive?(.frame(screen.frame())) }
-      inputChannel = nil
-      ready = false
-      receive?(.status(nil))
-      receive?(.exited(code, 0))
+      programExited(code)
     case let .failure(error):
       finish(error)
     }
+  }
+
+  private func updateProgramStatus(_ records: [ProgramStatusRecords.Record]) {
+    // The core owns the complete snapshot, including what survives process exit.
+    programStatus.update { $0.replace(with: records) }
+    programStatus.schedule(scheduleProgramStatus) { [weak self] event in
+      self?.assumeIsolated { if !$0.closed { $0.receive?(event) } }
+    }
+  }
+
+  private func programExited(_ code: UInt32) {
+    hasExited = true
+    if let screen { receive?(.frame(screen.frame())) }
+    inputChannel = nil
+    ready = false
+    receive?(.status(nil))
+    receive?(.exited(code, 0))
   }
 
   func acceptGrid(columns: Int, rows: Int) -> Bool {
@@ -155,6 +182,7 @@ public actor HerdrCoreSession {
   }
 
   private func makeScreen(columns: Int, rows: Int) throws -> VTScreen {
+    // The core owns OSC 7501 state, including across replacement paints.
     let screen = try VTScreen(columns: columns, rows: rows)
     screen.write = { [weak self] bytes in
       self?.assumeIsolated { pane in

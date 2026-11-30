@@ -13,6 +13,9 @@ final class VTScreen {
   var selectionIsSearchMatch = false
   var receive: (SessionEvent) -> Void = { _ in }
   var write: (Data) -> Void = { _ in }
+  let programStatus: ProgramStatusUpdates?
+  var scheduleProgramStatus: (() -> Void)?
+  var hasProgramStatusChanges = false
   /// Programs' clipboard requests (`VTScreen+Clipboard.swift`). The owning session shares it,
   /// so that closing the session denies a request this screen is waiting on.
   var clipboard = ClipboardGate()
@@ -36,7 +39,9 @@ final class VTScreen {
   /// its size and colors are kept as restored.
   init(columns: Int = 80, rows: Int = 24,
        scrollbackMaxBytes: Int = SessionConfiguration.defaultScrollbackMaxBytes,
-       adopting restored: GhosttyTerminal? = nil) throws {
+       adopting restored: GhosttyTerminal? = nil,
+       programStatus: ProgramStatusUpdates? = nil) throws {
+    self.programStatus = programStatus
     var terminal: GhosttyTerminal? = restored
     if terminal == nil {
       guard ghostty_terminal_new(nil, &terminal, UInt16(columns), UInt16(rows)) == GHOSTTY_SUCCESS else {
@@ -84,6 +89,7 @@ final class VTScreen {
     var scrollbackBytes = max(0, scrollbackMaxBytes)
     ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &scrollbackBytes)
     installCallbacks()
+    installProgramStatusCallback()
     if restored == nil { configureColors([:]) }
   }
 
@@ -103,6 +109,10 @@ extension VTScreen {
   func feed(_ data: Data) {
     data.withUnsafeBytes { bytes in
       ghostty_terminal_vt_write(terminal, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+    }
+    if hasProgramStatusChanges {
+      hasProgramStatusChanges = false
+      scheduleProgramStatus?()
     }
   }
 
@@ -254,6 +264,10 @@ extension VTScreen {
       guard let userdata, let event else { return }
       let screen = Unmanaged<VTScreen>.fromOpaque(userdata).takeUnretainedValue()
       let now = DispatchTime.now().uptimeNanoseconds
+      if event.pointee.kind == GHOSTTY_SEMANTIC_PROMPT_PROMPT_START ||
+        event.pointee.kind == GHOSTTY_SEMANTIC_PROMPT_COMMAND_END {
+        screen.updateProgramStatus { $0.removeOngoing() }
+      }
       if event.pointee.kind == GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START { screen.commandStart = now }
       if event.pointee.kind == GHOSTTY_SEMANTIC_PROMPT_COMMAND_END {
         let elapsed = screen.commandStart.map { now - $0 } ?? 0

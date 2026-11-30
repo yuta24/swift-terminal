@@ -1,5 +1,6 @@
 import SwiftUI
 import Terminal
+import TerminalSession
 
 /// ``TerminalContainerView`` を SwiftUI に橋渡しする `NSViewRepresentable`。
 ///
@@ -106,8 +107,14 @@ final class ModelBinder {
     container.onFocusChange = { [weak self] sessionID, leafID in
       self?.model?.setFocusedLeaf(leafID, for: sessionID)
     }
+    container.onTerminalFocused = { [weak self] leafID in
+      if let model = self?.model, model.isLeafActiveAndFocused(leafID) { model.acknowledgeProgramStatus(for: leafID) }
+    }
     container.onPwdChange = { [weak self] pwd, leafID in
       self?.model?.updatePwd(pwd, for: leafID)
+    }
+    container.onProgramStatus = { [weak self] records, leafID in
+      self?.model?.updateProgramStatus(records, for: leafID)
     }
     container.onCommandFinished = { [weak self] exitCode, duration, leafID in
       guard let self else { return }
@@ -143,8 +150,10 @@ class TerminalContainerView: NSView {
   var onGotoSplit: ((UUID, ghostty_action_goto_split_e) -> Void)?
   var onTreeUpdate: ((UUID, SplitNode) -> Void)?
   var onFocusChange: ((UUID, UUID) -> Void)?
+  var onTerminalFocused: ((UUID) -> Void)?
   var onRemoteRatio: ((UUID, SplitNode.Split, CGFloat) -> Void)?
   var onPwdChange: ((String, UUID) -> Void)?
+  var onProgramStatus: ((ProgramStatusRecords, UUID) -> Void)?
   var onCommandFinished: ((Int16, UInt64, UUID) -> Void)?
   var onDesktopNotification: ((String, String, UUID) -> Void)?
 
@@ -311,7 +320,9 @@ class TerminalContainerView: NSView {
     splitContainers.removeValue(forKey: sessionID)
     return view
   }
+}
 
+extension TerminalContainerView {
   private func wireCallbacks(_ sc: SplitContainerView, sessionID: UUID) {
     sc.onSessionClose = { [weak self] leafID in
       self?.onLeafClose?(leafID)
@@ -337,8 +348,14 @@ class TerminalContainerView: NSView {
     sc.onFocusChange = { [weak self] leafID in
       self?.onFocusChange?(sessionID, leafID)
     }
+    sc.onTerminalFocused = { [weak self] leafID in
+      self?.onTerminalFocused?(leafID)
+    }
     sc.onPwdChange = { [weak self] pwd, leafID in
       self?.onPwdChange?(pwd, leafID)
+    }
+    sc.onProgramStatus = { [weak self] records, leafID in
+      self?.onProgramStatus?(records, leafID)
     }
     sc.onCommandFinished = { [weak self] exitCode, duration, leafID in
       self?.onCommandFinished?(exitCode, duration, leafID)

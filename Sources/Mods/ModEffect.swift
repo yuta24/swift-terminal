@@ -10,11 +10,13 @@ public enum ModCommand: String, Sendable {
   case closeTab = "tab.close"
   case splitPane = "pane.split"
   case focusPane = "pane.focus"
+  case selectPane = "pane.select"
 
   var argumentName: String? {
     switch self {
     case .newTab: nil
     case .selectTab, .closeTab: "tabId"
+    case .selectPane: "paneId"
     case .splitPane, .focusPane: "direction"
     }
   }
@@ -24,7 +26,7 @@ public enum ModCommand: String, Sendable {
     case .splitPane: ["right", "down"].contains(argument)
     case .focusPane: ["left", "right", "up", "down"].contains(argument)
     case .selectTab, .closeTab: !argument.isEmpty
-    case .newTab: true
+    case .newTab, .selectPane: true
     }
   }
 }

@@ -11,9 +11,11 @@ public class TerminalView: NSView {
   public var onNewSplit: ((ghostty_action_split_direction_e) -> Void)?
   public var onGotoSplit: ((ghostty_action_goto_split_e) -> Void)?
   public var onPwdChange: ((String) -> Void)?
+  public var onProgramStatus: ((ProgramStatusRecords) -> Void)?
   public var onCommandFinished: ((Int16, UInt64) -> Void)?
   public var onDesktopNotification: ((String, String) -> Void)?
   public var onBecomeFirstResponder: (() -> Void)?
+  public var onGainKeyFocus: (() -> Void)?
   public var onConfigChange: (() -> Void)?
   public var onScrollbarUpdate: ((UInt64, UInt64, UInt64) -> Void)?
   public var onCellSizeChange: ((UInt32, UInt32) -> Void)?
@@ -133,6 +135,7 @@ public class TerminalView: NSView {
     let result = super.becomeFirstResponder()
     if result { session?.focus(true)
       onBecomeFirstResponder?()
+      if window?.isKeyWindow == true { onGainKeyFocus?() }
       needsDisplay = true
     }
     return result
@@ -239,6 +242,7 @@ extension TerminalView {
     case let .workingDirectory(path):
       workingDirectory = path.isEmpty ? nil : path
       onPwdChange?(path)
+    case let .programStatus(records): onProgramStatus?(records)
     case .bell: onBell?()
     case let .commandFinished(code, elapsed): onCommandFinished?(code, elapsed)
     case let .notification(title, body): onDesktopNotification?(title, body)

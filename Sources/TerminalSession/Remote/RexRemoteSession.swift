@@ -39,6 +39,7 @@ public struct RexAttachment: Sendable {
 /// run there. The synchronous `TerminalSessionProtocol` methods and the stream callbacks enter it
 /// with `enqueue`, which keeps their order (FIFO on `queue`); a `Task` per call would not.
 public actor RexRemoteSession {
+  let programStatus = ProgramStatusUpdates()
   nonisolated let socketPath: String
   nonisolated private let target: RexTarget
   nonisolated let clientName: String
@@ -366,6 +367,7 @@ extension RexRemoteSession {
     case let .childExited(code):
       messageCounts["child_exited", default: 0] += 1
       childExitCode = code
+      if let receive { programStatus.programExited(receive: receive) }
       receive?(.exited(UInt32(truncatingIfNeeded: code), 0))
     case let .unknown(type):
       messageCounts["unknown:\(type)", default: 0] += 1

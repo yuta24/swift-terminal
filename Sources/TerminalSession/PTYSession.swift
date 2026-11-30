@@ -67,11 +67,9 @@ public final class PTYSession: TerminalSessionProtocol, @unchecked Sendable {
     try queue.sync {
       guard !started, !closed else { throw POSIXError(.EINVAL) }
       self.receive = receive
-      let screen = try VTScreen(scrollbackMaxBytes: configuration.scrollbackMaxBytes)
+      let screen = try makeScreen(receive: receive)
       share(clipboard, with: screen)
       self.screen = screen
-      screen.receive = { [weak self] event in self?.receive?(event) }
-      screen.write = { [weak self] bytes in self?.enqueueWrite(bytes) }
       let shell = configuration.shell
       var args = configuration.arguments ?? ["-" + URL(fileURLWithPath: shell).lastPathComponent]
       if configuration.arguments == nil, URL(fileURLWithPath: shell).lastPathComponent == "bash",
@@ -124,6 +122,22 @@ public final class PTYSession: TerminalSessionProtocol, @unchecked Sendable {
       self.timer = timer
       timer.resume()
     }
+  }
+
+  private func makeScreen(receive: @escaping @Sendable (SessionEvent) -> Void) throws -> VTScreen {
+    let updates = ProgramStatusUpdates()
+    let screen = try VTScreen(scrollbackMaxBytes: configuration.scrollbackMaxBytes, programStatus: updates)
+    screen.receive = receive
+    screen.write = { [weak self] bytes in self?.enqueueWrite(bytes) }
+    screen.scheduleProgramStatus = { [weak self] in
+      guard let self else { return }
+      updates.schedule { delay, work in
+        queue.asyncAfter(deadline: .now() + delay, execute: work)
+      } receive: { [weak self] event in
+        if self?.closed == false { receive(event) }
+      }
+    }
+    return screen
   }
 
   private func readAvailable() {
@@ -198,6 +212,9 @@ public final class PTYSession: TerminalSessionProtocol, @unchecked Sendable {
     waiter?.cancel()
     waiter = nil
     let code = status & 0x7F == 0 ? UInt32((status >> 8) & 0xFF) : UInt32(128 + (status & 0x7F))
+    if !closed, let receive {
+      screen?.programStatus?.programExited(receive: receive)
+    }
     receive?(.exited(code, (DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000))
     cleanup()
   }

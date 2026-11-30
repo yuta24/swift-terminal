@@ -26,10 +26,35 @@
  * load successfully.
  */
 declare namespace SwiftTerminal {
+  type ProgramState = "idle" | "working" | "done" | "blocked" | "error";
+  type ProgramStatusKind = "permission" | "question" | "auth";
+
+  interface ProgramStatusFields {
+    readonly state: ProgramState | null;
+    /** Present only for blocked records. */
+    readonly kind: ProgramStatusKind | null;
+    /** An integer from 0 to 100, or null when unavailable. */
+    readonly progress: number | null;
+    readonly app: string | null;
+    readonly title: string | null;
+    readonly message: string | null;
+  }
+
+  interface ProgramStatusRecord extends ProgramStatusFields {
+    readonly id: string;
+    readonly state: ProgramState;
+  }
+
+  interface ProgramStatus extends ProgramStatusFields {
+    /** Named records in ID order. Root fields are null when only these records exist. */
+    readonly records: readonly ProgramStatusRecord[];
+  }
+
   interface Pane {
     readonly id: string;
     readonly cwd: string | null;
     readonly focused: boolean;
+    readonly status: ProgramStatus | null;
   }
 
   interface Tab {
@@ -100,6 +125,7 @@ declare namespace SwiftTerminal {
     run(command: "tab.select" | "tab.close", args: { tabId: string }): void;
     run(command: "pane.split", args: { direction: "right" | "down" }): void;
     run(command: "pane.focus", args: { direction: "left" | "right" | "up" | "down" }): void;
+    run(command: "pane.select", args: { paneId: string }): void;
     toast(text: string): void;
   }
 }
