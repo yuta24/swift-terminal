@@ -174,8 +174,8 @@ declare namespace SwiftTerminal {
     run(command: "pane.focus", args: { direction: "left" | "right" | "up" | "down" }): void;
     run(command: "pane.select", args: { paneId: string }): void;
     toast(text: string): void;
-    /** Opens HTTP(S) in the browser, text in the plain-text editor, and images/PDFs in their default app.
-     * Other files and text without an available non-terminal editor are selected in Finder. */
+    /** Opens HTTP(S) in the browser, text in the plain-text editor, and images/PDFs in macOS Preview.
+     * Finder selects other files, text without an available non-terminal editor, and images/PDFs if Preview is unavailable. */
     open(target: string): void;
     /** Requires a declared, approved program name. Lookup uses absolute PATH entries. Four may run at once. */
     exec(program: string, args: readonly string[], options?: ExecOptions): Promise<ExecResult>;

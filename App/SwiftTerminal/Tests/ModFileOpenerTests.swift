@@ -19,12 +19,47 @@ struct ModFileOpenerTests {
       in: root
     )
 
-    #expect(ModFileOpener.action(for: .text(file), textEditor: { editor }) == .edit(file, application: editor))
+    let edit = ModFileOpener.action(
+      for: .text(file),
+      textEditor: { editor },
+      applicationForBundleIdentifier: { _ in nil }
+    )
+    #expect(edit == .openInApplication(file, application: editor))
     for unavailable in [terminal, ghostty, profileHandler, nil] {
-      #expect(ModFileOpener.action(for: .text(file), textEditor: { unavailable }) == .reveal(file))
+      let action = ModFileOpener.action(
+        for: .text(file),
+        textEditor: { unavailable },
+        applicationForBundleIdentifier: { _ in nil }
+      )
+      #expect(action == .reveal(file))
     }
-    #expect(ModFileOpener.action(for: .document(file), textEditor: { nil }) == .open(file))
-    #expect(ModFileOpener.action(for: .reveal(file), textEditor: { editor }) == .reveal(file))
+    let reveal = ModFileOpener.action(
+      for: .reveal(file),
+      textEditor: { editor },
+      applicationForBundleIdentifier: { _ in nil }
+    )
+    #expect(reveal == .reveal(file))
+  }
+
+  @Test(arguments: ["photo.png", "manual.pdf"])
+  func documentsUsePreviewOrFallBackToFinder(name: String) {
+    let file = URL(fileURLWithPath: "/documents/\(name)")
+    let preview = URL(fileURLWithPath: "/System/Applications/Preview.app", isDirectory: true)
+    let editor = URL(fileURLWithPath: "/Applications/Editor.app", isDirectory: true)
+
+    let open = ModFileOpener.action(
+      for: .document(file),
+      textEditor: { editor },
+      applicationForBundleIdentifier: { $0 == "com.apple.Preview" ? preview : nil }
+    )
+    #expect(open == .openInApplication(file, application: preview))
+
+    let reveal = ModFileOpener.action(
+      for: .document(file),
+      textEditor: { editor },
+      applicationForBundleIdentifier: { _ in nil }
+    )
+    #expect(reveal == .reveal(file))
   }
 
   private func bundle(_ name: String, id: String, types: [String] = [], in root: URL) throws -> URL {

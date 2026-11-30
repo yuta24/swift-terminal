@@ -62,7 +62,8 @@ st.render(state => st.box({ direction: "column", gap: 4, padding: 8 },
     app for plain text. Files of unknown type also use this route when their
     prefix is recognizable Unicode text. If the plain-text handler is a
     terminal app or is unavailable, Finder selects the file.
-  - Images and PDFs open in their default app.
+  - Images and PDFs open in macOS Preview. If Preview is unavailable, Finder
+    selects the file.
   - Other files, including executable files, Terminal profiles and sessions,
     installers, disk images, configuration profiles, shortcuts, Tcl files,
     and HTML, are selected in Finder.
@@ -105,8 +106,13 @@ app stop active process groups. Quitting waits up to two seconds for cleanup.
 
 The [Git Diff](examples/git-diff/), [GitHub Issues](examples/gh-issues/), and
 [Search Files](examples/search/) examples use authenticated or locally
-installed CLI tools. Jira can use the same API. Adjust these arguments for
-your installed Jira CLI and its authentication setup, then declare `"exec": ["jira"]`.
+installed CLI tools. Search Files requires ripgrep (`rg`). Install it with
+`brew install ripgrep`. The app looks for `rg` only in login-shell `PATH`
+entries that start with `/`. A copy bundled inside another tool is available
+only if its directory is on that `PATH`.
+
+Jira can use the same API. Adjust these arguments for your installed Jira CLI
+and its authentication setup, then declare `"exec": ["jira"]`.
 
 ```js
 async function listJiraIssues() {

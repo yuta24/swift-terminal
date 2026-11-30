@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 enum ModFileOpener {
   enum Action: Equatable {
     case open(URL)
-    case edit(URL, application: URL)
+    case openInApplication(URL, application: URL)
     case reveal(URL)
   }
 
@@ -13,25 +13,39 @@ enum ModFileOpener {
     let workspace = NSWorkspace.shared
     // Resolve again before the handoff, since the file may have changed after JavaScript called open.
     guard let current = try? ModOpenTarget.resolve(target.url.absoluteString) else { return }
-    switch action(for: current, textEditor: { workspace.urlForApplication(toOpen: UTType.plainText) }) {
+    switch action(
+      for: current,
+      textEditor: { workspace.urlForApplication(toOpen: UTType.plainText) },
+      applicationForBundleIdentifier: workspace.urlForApplication(withBundleIdentifier:)
+    ) {
     case let .open(url):
       workspace.open(url)
-    case let .edit(file, application):
+    case let .openInApplication(file, application):
       workspace.open([file], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration())
     case let .reveal(file):
       workspace.activateFileViewerSelecting([file])
     }
   }
 
-  static func action(for target: ModOpenTarget, textEditor: () -> URL?) -> Action {
+  static func action(
+    for target: ModOpenTarget,
+    textEditor: () -> URL?,
+    applicationForBundleIdentifier: (String) -> URL?
+  ) -> Action {
     switch target {
-    case let .web(url), let .document(url):
+    case let .web(url):
       .open(url)
+    case let .document(file):
+      if let application = applicationForBundleIdentifier("com.apple.Preview") {
+        .openInApplication(file, application: application)
+      } else {
+        .reveal(file)
+      }
     case let .reveal(file):
       .reveal(file)
     case let .text(file):
       if let application = textEditor()?.resolvingSymlinksInPath(), canEditText(in: application) {
-        .edit(file, application: application)
+        .openInApplication(file, application: application)
       } else {
         .reveal(file)
       }
