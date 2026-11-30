@@ -13,7 +13,10 @@ mise exec -- ./scripts/setup-libghostty.sh
 ./scripts/test.sh
 ```
 
-After a successful build, `scripts/build.sh` prints the absolute path to the app.
+Local and CI builds use `.build/xcode` for DerivedData by default. The Debug app
+is at `.build/xcode/Build/Products/Debug/SwiftTerminal.app`, and the `Built:` line
+prints its absolute path. Set `DERIVED_DATA=xcode` to use Xcode's configured
+DerivedData location (`~/Library/Developer/Xcode/DerivedData` by default).
 
 Local builds automatically use ad-hoc signing when the project's development
 team has no valid signing certificate with a private key in your keychain.

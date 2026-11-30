@@ -87,10 +87,8 @@ print_built_app() {
 }
 
 XCODEBUILD_ARGS=(-project "$PROJECT" -scheme "$SCHEME" -configuration "$CONFIGURATION" -quiet)
-if [[ "${CI:-}" == true ]]; then
-    # Keep this checkout's Xcode intermediates out of the shared DerivedData directory.
-    PROJECT_HASH="$(printf '%s' "$PROJECT" | shasum -a 256 | cut -c1-12)"
-    XCODEBUILD_ARGS+=(-derivedDataPath "${PROJECT_ROOT}/.build/SwiftTerminal-${PROJECT_HASH}")
+if [[ "${DERIVED_DATA:-}" != xcode ]]; then
+    XCODEBUILD_ARGS+=(-derivedDataPath "${PROJECT_ROOT}/.build/xcode")
 fi
 if [[ -n "${CODE_SIGNING_ALLOWED:-}" ]]; then
     XCODEBUILD_ARGS+=("CODE_SIGNING_ALLOWED=${CODE_SIGNING_ALLOWED}")
