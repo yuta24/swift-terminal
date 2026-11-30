@@ -32,21 +32,25 @@ final class ModLibrary {
   private(set) var keyConflicts: [KeyConflict] = []
   private(set) var snapshot: ModLoader.Snapshot?
   private let directory: URL
+  private let saveSettings: (SettingsSnapshot) -> Void
+  @ObservationIgnored private weak var settings: AppSettings?
   @ObservationIgnored private var loader: ModLoader?
   @ObservationIgnored private var monitor: Task<Void, Never>?
   @ObservationIgnored private var menuObserver: AnyCancellable?
   @ObservationIgnored private var menuRefresh: Task<Void, Never>?
   @ObservationIgnored private var installedShortcuts: Set<MenuShortcut> = []
 
-  init(directory: URL) {
+  init(directory: URL, saveSettings: @escaping (SettingsSnapshot) -> Void = { SettingsStore.save($0) }) {
     self.directory = directory
+    self.saveSettings = saveSettings
   }
 
   isolated deinit {
     stopMonitoring()
   }
 
-  func setEnabled(_ enabled: Bool) {
+  func setEnabled(_ enabled: Bool, settings: AppSettings? = nil) {
+    self.settings = settings
     if enabled {
       guard loader == nil else { return }
       let loader = ModLoader(directory: directory)
@@ -66,6 +70,10 @@ final class ModLibrary {
   }
 
   func apply(_ snapshot: ModLoader.Snapshot?) {
+    if let snapshot, let settings,
+       settings.reconcileExecDeclarations(snapshot.scripts.map(\.manifest), installedIDs: snapshot.installedIDs) {
+      saveSettings(settings.snapshot())
+    }
     self.snapshot = snapshot
     resolveKeys()
   }

@@ -21,7 +21,7 @@ struct ModRuntimeTests {
     """)
     guard case let .box(direction, gap, padding, align, children) = await nodes.next(),
           children.count == 2,
-          case let .button(label, handler) = children[1] else {
+          case let .button(label, handler, _) = children[1] else {
       Issue.record("Expected a rendered box containing a button.")
       await runtime.close()
       return
@@ -79,7 +79,7 @@ struct ModRuntimeTests {
     """)
     await runtime.updateState(testState(title: "Renamed"))
     var nodes = runtime.nodes.makeAsyncIterator()
-    guard case let .button(label, handler) = await nodes.next() else {
+    guard case let .button(label, handler, _) = await nodes.next() else {
       Issue.record("Expected the previous panel.")
       await runtime.close()
       return

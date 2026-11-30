@@ -42,6 +42,12 @@ extension WindowModel {
     return uuid
   }
 
+  var modWorkingDirectory: String? {
+    guard let tab = selectedSessionID else { return nil }
+    let cwd = leafWorkingDirectories[focusedLeaf(for: tab)]
+    return cwd?.hasPrefix("/") == true ? cwd : nil
+  }
+
   var modState: ModState {
     ModState(
       windowId: id.uuidString,

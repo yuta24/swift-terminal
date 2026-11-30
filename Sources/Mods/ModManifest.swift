@@ -38,8 +38,9 @@ public struct ModManifest: Decodable, Equatable, Sendable {
   public let place: Placement
   public let size: Double?
   public let keys: [KeyBinding]
+  public let exec: [String]
 
-  private enum CodingKeys: String, CodingKey { case id, name, api, place, size, keys }
+  private enum CodingKeys: String, CodingKey { case id, name, api, place, size, keys, exec }
 
   public init(from decoder: any Decoder) throws {
     let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -70,6 +71,25 @@ public struct ModManifest: Decodable, Equatable, Sendable {
       }
     }
     keys = bindings
+    exec = try Self.programs(in: fields)
+  }
+
+  private static func programs(in fields: KeyedDecodingContainer<CodingKeys>) throws -> [String] {
+    guard fields.contains(.exec) else { return [] }
+    var values = try fields.nestedUnkeyedContainer(forKey: .exec)
+    var programs: [String] = []
+    while !values.isAtEnd {
+      guard programs.count < ModLimits.execDeclarations else {
+        throw ModFailure("A mod can declare at most \(ModLimits.execDeclarations) programs.")
+      }
+      let name = try values.decode(String.self)
+      guard ModExec.isProgramName(name), name.utf8.count <= ModLimits.stringBytes else {
+        throw ModFailure("Exec declarations require program names, without paths.")
+      }
+      guard !programs.contains(name) else { throw ModFailure("Duplicate exec program '\(name)'.") }
+      programs.append(name)
+    }
+    return programs
   }
 
   public static func load(from directory: URL) throws -> Self {

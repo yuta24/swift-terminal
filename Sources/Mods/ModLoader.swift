@@ -17,10 +17,13 @@ public actor ModLoader {
     public let revision = UUID()
     public let scripts: [Script]
     public let issues: [Issue]
+    /// Nil when the directory could not be enumerated.
+    public let installedIDs: Set<String>?
 
-    public init(scripts: [Script] = [], issues: [Issue] = []) {
+    public init(scripts: [Script] = [], issues: [Issue] = [], installedIDs: Set<String>? = nil) {
       self.scripts = scripts
       self.issues = issues
+      self.installedIDs = installedIDs
     }
   }
 
@@ -66,32 +69,36 @@ public actor ModLoader {
   }
 
   private func scan() -> Snapshot {
-    let files = FileManager.default
-    if !files.fileExists(atPath: directory.path) {
-      watchNearestAncestor()
-      return Snapshot()
-    }
-
     watch(directory)
-    var scripts: [Script] = []
-    var issues: [Issue] = []
+    let candidates: [URL]
     do {
-      let candidates = try files.contentsOfDirectory(
+      candidates = try FileManager.default.contentsOfDirectory(
         at: directory, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles
       ).sorted { $0.lastPathComponent < $1.lastPathComponent }
-      for candidate in candidates {
-        do {
-          let folder = candidate.resolvingSymlinksInPath()
-          guard try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { continue }
-          try scripts.append(load(candidate))
-        } catch {
-          issues.append(Issue(id: candidate.lastPathComponent, message: error.localizedDescription))
-        }
-      }
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+      watchNearestAncestor()
+      return Snapshot(installedIDs: [])
     } catch {
-      issues.append(Issue(id: "Mods directory", message: error.localizedDescription))
+      return Snapshot(issues: [Issue(id: "Mods directory", message: error.localizedDescription)])
     }
-    return Snapshot(scripts: scripts, issues: issues)
+
+    var scripts: [Script] = []
+    var issues: [Issue] = []
+    var installedIDs: Set<String> = []
+    for candidate in candidates {
+      let id = candidate.lastPathComponent
+      do {
+        let folder = candidate.resolvingSymlinksInPath()
+        guard try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { continue }
+        installedIDs.insert(id)
+        try scripts.append(load(candidate))
+      } catch {
+        // Keep the record for an installed mod with a temporary file or permission error.
+        installedIDs.insert(id)
+        issues.append(Issue(id: id, message: error.localizedDescription))
+      }
+    }
+    return Snapshot(scripts: scripts, issues: issues, installedIDs: installedIDs)
   }
 
   private func load(_ candidate: URL) throws -> Script {

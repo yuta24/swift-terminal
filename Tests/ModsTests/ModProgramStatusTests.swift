@@ -50,7 +50,7 @@ struct ModProgramStatusTests {
     var nodes = runtime.nodes.makeAsyncIterator()
     guard case let .box(_, _, _, _, rows) = await nodes.next(), rows.count == 2,
           case let .box(_, _, _, _, first) = rows[0], first.count == 3,
-          case let .button(label, handler) = first[0],
+          case let .button(label, handler, _) = first[0],
           case let .box(_, _, _, _, second) = rows[1], second.count == 2 else {
       await runtime.close()
       Issue.record("Expected two pane rows, with the blocked pane first.")

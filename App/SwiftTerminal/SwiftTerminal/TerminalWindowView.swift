@@ -19,6 +19,11 @@ struct TerminalWindowView: View {
   @Environment(\.dismiss)
   private var dismiss
 
+  private struct ModsConfiguration: Equatable {
+    let snapshot: ModLoader.Snapshot?
+    let approvals: [String: [String]]
+  }
+
   var body: some View {
     NavigationSplitView {
       SidebarView(model: model)
@@ -45,8 +50,14 @@ struct TerminalWindowView: View {
     .onChange(of: model.structuralVersion) { _, _ in
       coordinator.scheduleSave()
     }
-    .onChange(of: settings.loadMods ? modLibrary.snapshot : nil, initial: true) { _, snapshot in
-      model.modHost.apply(snapshot)
+    .onChange(
+      of: ModsConfiguration(
+        snapshot: settings.loadMods ? modLibrary.snapshot : nil,
+        approvals: settings.modExecApprovals
+      ),
+      initial: true
+    ) { _, configuration in
+      model.modHost.apply(configuration.snapshot, settings: settings)
     }
     .onDisappear {
       model.modHost.close()

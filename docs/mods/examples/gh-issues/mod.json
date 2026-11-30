@@ -1,0 +1,8 @@
+{
+  "id": "gh-issues",
+  "name": "GitHub Issues",
+  "api": 1,
+  "place": "none",
+  "exec": ["gh"],
+  "keys": [{ "id": "open", "key": "cmd+shift+i", "title": "GitHub Issues" }]
+}

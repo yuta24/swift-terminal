@@ -11,9 +11,10 @@
  * Each event type can have 128 handlers and each runtime can have 512 active
  * timers. Timer delays are clamped to 1–2,147,483,647 ms.
  * Text crossing into the app is truncated to 16 KiB of UTF-8, or 4 KiB for
- * exception messages.
+ * exception messages. Inputs allow 4 KiB of UTF-8. Code allows 1 MiB per block and
+ * 4 MiB total per panel or overlay render.
  *
- * The newest pending state is kept. Up to 128 command events, key events, and clicks are
+ * The newest pending state is kept. Up to 128 command events, key events, clicks and input actions are
  * queued together, dropping the oldest on overflow. Up to 256 pending effects
  * are kept, with the latest presentation kept separately.
  * A replacement state joins the end of the queue, so pending actions can use the previous state.
@@ -102,18 +103,64 @@ declare namespace SwiftTerminal {
 
   interface TextProps {
     style?: "body" | "caption" | "mono";
-    color?: "primary" | "secondary" | "accent" | "red" | "green";
+    color?: "primary" | "secondary" | "accent" | "red" | "green" | "yellow" | "blue" | "purple";
+    lineLimit?: number;
+  }
+
+  interface ButtonProps {
+    style?: "plain" | "bordered";
+  }
+
+  interface InputProps {
+    value?: string;
+    placeholder?: string;
+    onChange?: (text: string) => void;
+    onSubmit?: (text: string) => void;
+    /** Focuses this input when its overlay opens. */
+    autofocus?: boolean;
+  }
+
+  interface ScrollProps {
+    /** Points. Omit to use the available height. */
+    maxHeight?: number;
+  }
+
+  interface CodeProps {
+    language?: "plain" | "diff";
+  }
+
+  interface ExecOptions {
+    /** Positive milliseconds. Defaults to 10,000 and is limited to 60,000. */
+    timeout?: number;
+    /** Absolute path. Defaults to the focused pane's directory or the home directory. */
+    cwd?: string;
+  }
+
+  interface ExecResult {
+    /** Exit status, or 128 plus the signal number on signal exit. */
+    code: number;
+    stdout: string;
+    stderr: string;
+    timedOut: boolean;
+    /** True if either output stream exceeded 1 MiB. */
+    truncated: boolean;
   }
 
   type Node =
     | { kind: "box"; props: BoxProps; children: Node[] }
     | { kind: "text"; text: string; props: TextProps }
-    | { kind: "button"; label: string; onClick: () => void };
+    | { kind: "button"; label: string; onClick: () => void; props?: ButtonProps }
+    | { kind: "input"; props: InputProps }
+    | { kind: "scroll"; props: ScrollProps; children: Node[] }
+    | { kind: "code"; text: string; props: CodeProps };
 
   interface API {
     box(props?: BoxProps, ...children: Node[]): Node;
     text(text: string, props?: TextProps): Node;
-    button(label: string, onClick: () => void): Node;
+    button(label: string, onClick: () => void, props?: ButtonProps): Node;
+    input(props?: InputProps): Node;
+    scroll(props?: ScrollProps, ...children: Node[]): Node;
+    code(text: string, props?: CodeProps): Node;
     render(fn: (state: State) => Node): void;
     on(event: "state", fn: (state: State) => void): void;
     on(event: "commandFinished", fn: (event: CommandFinished) => void): void;
@@ -127,6 +174,11 @@ declare namespace SwiftTerminal {
     run(command: "pane.focus", args: { direction: "left" | "right" | "up" | "down" }): void;
     run(command: "pane.select", args: { paneId: string }): void;
     toast(text: string): void;
+    /** Opens HTTP(S) in the browser, text in the plain-text editor, and images/PDFs in their default app.
+     * Other files and text without an available non-terminal editor are selected in Finder. */
+    open(target: string): void;
+    /** Requires a declared, approved program name. Lookup uses absolute PATH entries. Four may run at once. */
+    exec(program: string, args: readonly string[], options?: ExecOptions): Promise<ExecResult>;
   }
 }
 

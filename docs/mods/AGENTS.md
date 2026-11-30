@@ -11,8 +11,7 @@ Use `"place": "none"` to omit the panel and its `size`.
 ```
 
 Write `main.js` as a plain JavaScript script. Use the global `st` API.
-Module imports and file, network, and process APIs are unavailable. Start with
-one of the [examples](examples/) and use the [type definitions](swift-terminal.d.ts).
+The app provides CLI access through `st.exec`. Start with one of the [examples](examples/) and use the [type definitions](swift-terminal.d.ts).
 
 ```js
 st.render(state => st.box({ direction: "column", gap: 4, padding: 8 },
@@ -22,18 +21,100 @@ st.render(state => st.box({ direction: "column", gap: 4, padding: 8 },
 ));
 ```
 
-- Return a tree of `st.box`, `st.text`, and `st.button` from `st.render`.
+- Return a tree of mod elements from `st.render`.
   The read-only state includes the window ID, selected tab, tab titles, pane
   IDs, focus, current working directories, and program status. Keep mod data in JS variables.
 - Use `st.on("state", fn)` or `st.on("commandFinished", fn)`. The command
   event carries `paneId`, `exitCode`, and `durationMs`.
-- State changes, events, clicks, and `setTimeout` callbacks refresh the
+- State changes, events, clicks, input callbacks, exec completions, and
+  `setTimeout` callbacks refresh the
   panel and any open overlay. Call `st.rerender()` to request another refresh.
 - Use `st.run` with `tab.new`, `tab.select`, `tab.close`, `pane.split`,
   `pane.focus`, or `pane.select`. See the type definitions for the arguments. Use
   `st.toast` for a window message and `console.log` for Console.app logs.
 - Save either file to reload. **Reload Mods** also restarts mods. **Settings →
   Mods** lists the loaded mods and errors, and **Load mods** turns them off.
+
+## Inputs, lists, and code
+
+- `st.input({ value, placeholder, onChange, onSubmit, autofocus })` is a
+  single-line input. Keep its value in a mod variable and set it in
+  `onChange(text)`. The callback receives committed text during IME input.
+  Return calls `onSubmit(text)`. Esc returns a panel input to the previous
+  pane or closes its overlay. Use `autofocus: true` to focus an input on open
+  in an overlay.
+- `st.scroll({ maxHeight }, ...children)` is a vertical scrolling area.
+  Omit the optional point height to use the remaining space. Its children
+  count toward the element limit.
+- `st.code(text, { language: "diff" })` shows selectable monospace text with
+  scrolling in both directions. The default language is `"plain"`.
+  In a diff, lines beginning with `+`, `-`, or `@@` are colored.
+  One code block counts as one element. Text beyond its UTF-8 byte limit
+  is cut and marked with `(truncated)`.
+- Use `st.text(text, { color: "blue", lineLimit: 2 })` to set a color and a
+  line limit. The default is unlimited. Use
+  `st.button(label, onClick, { style: "plain" })` for clickable list rows.
+  `"bordered"` is also available.
+- `st.open(target)` accepts HTTP(S), an absolute file path, or a local
+  `file:` URL. HTTP(S) opens in the default browser. File paths are resolved
+  through symlinks, then handled by type.
+  - Plain text and source code, including source scripts, go to the default
+    app for plain text. Files of unknown type also use this route when their
+    prefix is recognizable Unicode text. If the plain-text handler is a
+    terminal app or is unavailable, Finder selects the file.
+  - Images and PDFs open in their default app.
+  - Other files, including executable files, Terminal profiles and sessions,
+    installers, disk images, configuration profiles, shortcuts, Tcl files,
+    and HTML, are selected in Finder.
+  Invalid targets and missing files throw. `st.open` returns no value.
+
+## CLI programs
+
+Add the program names to `mod.json`, for example `"exec": ["git"]`. Declare
+up to eight unique names without paths. The first unapproved load of a
+declaration shows a toast. Review the list in **Settings → Mods** and click
+**Allow** to grant access or **Revoke** to withdraw it. Undeclared or
+unapproved requests throw.
+
+**Approve only mods you trust.** An approval allows any arguments to the
+declared programs with your local permissions and existing CLI authentication.
+Approving `git` also permits commands such as `git push`. Approvals are tied
+to the mod ID and the declared list. Editing the list requires a new approval.
+Editing `main.js` keeps the approval. When a reload finds that a mod has
+been removed, its approval and initial toast record are cleared.
+
+```js
+const result = await st.exec("git", ["diff", "--", path], { timeout: 10000 });
+if (result.timedOut || result.code !== 0) throw Error(result.stderr || "git diff failed");
+const diff = result.stdout;
+```
+
+Place the snippet inside an async function. The program starts directly
+with the given arguments and EOF on standard input. The app caches the login
+shell environment and uses only absolute PATH entries for lookup and the
+child process environment. Empty and relative entries are skipped. The working
+directory is the focused pane's directory or your home directory if the app
+has no pane directory. Supply `{ cwd: "/absolute/path" }` to override it.
+A failed launch rejects the Promise. Launches that exit or time out resolve
+with `{ code, stdout, stderr, timedOut, truncated }`. Check `code` for CLI
+errors. A signal exit uses `128 + signal`. Output is decoded as UTF-8 with
+replacement characters for invalid bytes. Native execution does not consume
+the JavaScript call budget. Promise continuations run with the same budget as
+other callbacks. Reloading, stopping, closing the window, and quitting the
+app stop active process groups. Quitting waits up to two seconds for cleanup.
+
+The [Git Diff](examples/git-diff/), [GitHub Issues](examples/gh-issues/), and
+[Search Files](examples/search/) examples use authenticated or locally
+installed CLI tools. Jira can use the same API. Adjust these arguments for
+your installed Jira CLI and its authentication setup, then declare `"exec": ["jira"]`.
+
+```js
+async function listJiraIssues() {
+  const result = await st.exec("jira", ["issue", "list", "--plain"]);
+  if (result.timedOut || result.code !== 0) throw Error(result.stderr || "Jira CLI failed");
+  return result.stdout;
+}
+```
 
 ## Program status
 
@@ -113,7 +194,10 @@ See the [palette example](examples/palette/) for a tab picker on Cmd+Shift+P.
 | Event handlers | 128 per event type. |
 | Timers | 512 active per runtime. Delays are clamped to 1–2,147,483,647 ms. |
 | Text crossing into the app | Truncated to 16 KiB of UTF-8. Exception messages are truncated to 4 KiB. |
-| Pending input | The latest state snapshot and up to 128 command events, key events, and clicks combined. New actions replace the oldest action when full. |
+| Input text | 4 KiB of UTF-8. |
+| Code text | 1 MiB per block and 4 MiB total per panel or overlay render, including truncation markers. Later blocks use the remaining budget in tree order. |
+| Exec | Four concurrent calls per runtime. The timeout defaults to 10,000 ms and is capped at 60,000 ms. The app retains up to 1 MiB of raw bytes each for stdout and stderr. |
+| Pending input | The latest state snapshot and up to 128 command events, key events, clicks, and input actions combined. New actions replace the oldest action when full. |
 | Pending effects | Up to 256 effects, keeping the newest. The runtime keeps the latest presentation. |
 
 A replacement state snapshot joins the end of the queue, so pending events and clicks can run against the previous state.

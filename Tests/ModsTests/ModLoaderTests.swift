@@ -76,7 +76,9 @@ struct ModLoaderTests {
     let loader = ModLoader(directory: directory)
     var snapshots = loader.snapshots.makeAsyncIterator()
     await loader.reload()
-    #expect(await snapshots.next()?.scripts.isEmpty == true)
+    let absent = await snapshots.next()
+    #expect(absent?.scripts.isEmpty == true)
+    #expect(absent?.installedIDs?.isEmpty == true)
     let folder = directory.appendingPathComponent("watched")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let manifest = """
@@ -102,7 +104,11 @@ struct ModLoaderTests {
     let missing = await snapshots.next()
     #expect(missing?.scripts.isEmpty == true)
     #expect(missing?.issues.first?.id == "watched")
+    #expect(missing?.installedIDs == ["watched"])
 
+    try FileManager.default.removeItem(at: folder)
+    await loader.reload()
+    #expect(await snapshots.next()?.installedIDs?.isEmpty == true)
     await loader.close()
     #expect(await snapshots.next() == nil)
   }
@@ -115,7 +121,9 @@ struct ModLoaderTests {
     let result = await collect(loader.snapshots)
     let snapshot = try #require(result.first)
     #expect(snapshot.issues.isEmpty)
-    #expect(snapshot.scripts.map(\.manifest.id) == ["agents", "clock", "last-command", "palette", "tabs"])
+    #expect(snapshot.scripts.map(\.manifest.id) == [
+      "agents", "clock", "gh-issues", "git-diff", "last-command", "palette", "search", "tabs"
+    ])
     for script in snapshot.scripts {
       let runtime = ModRuntime(modID: script.manifest.id, state: testState(), timeLimit: .seconds(10))
       var presentations = runtime.presentations.makeAsyncIterator()

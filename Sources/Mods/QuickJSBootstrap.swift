@@ -20,6 +20,8 @@ extension QuickJSVM {
       rerender: native.rerender,
       run: native.run,
       toast: native.toast,
+      open: native.open,
+      exec: native.exec,
       overlay: freeze({
         open: native.openOverlay,
         close: native.closeOverlay,
@@ -27,7 +29,10 @@ extension QuickJSVM {
       }),
       box: (props = {}, ...children) => ({ kind: "box", props, children }),
       text: (text, props = {}) => ({ kind: "text", text: string(text), props }),
-      button: (label, onClick) => ({ kind: "button", label: string(label), onClick }),
+      button: (label, onClick, props = {}) => ({ kind: "button", label: string(label), onClick, props }),
+      input: (props = {}) => ({ kind: "input", props }),
+      scroll: (props = {}, ...children) => ({ kind: "scroll", props, children }),
+      code: (text, props = {}) => ({ kind: "code", text: string(text), props }),
     });
     Object.defineProperty(globalThis, "st", { value: st });
     globalThis.console = freeze({ log: (...args) => native.log(args.map(arg => string(arg)).join(" ")) });

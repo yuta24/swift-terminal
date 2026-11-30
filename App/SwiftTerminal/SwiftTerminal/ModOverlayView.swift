@@ -10,6 +10,7 @@ struct ModOverlayView: View {
   var body: some View {
     if let overlay = host.overlay {
       ModOverlayContent(host: host, overlay: overlay.content)
+        .id(overlay.content.id)
     }
   }
 }
@@ -33,9 +34,13 @@ struct ModOverlayContent: View {
           .onTapGesture(perform: dismiss)
           .accessibilityHidden(true)
 
-        ScrollView([.vertical, .horizontal]) {
-          ModNodeView(node: overlay.node, overlay: true) { host.click($0, overlay: overlay.id) }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        ModSurface(node: overlay.node) {
+          ModNodeView(node: overlay.node, actions: ModNodeActions(
+            overlayID: overlay.id,
+            send: { host.input($0, overlay: overlay.id) },
+            escape: { _ in dismiss() }
+          ))
+          .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(
           width: min(overlay.options.width, geometry.size.width),
@@ -53,6 +58,7 @@ struct ModOverlayContent: View {
     .background {
       OverlayKeyMonitor(
         active: { host.capturesFocus },
+        overlayID: overlay.id,
         dismiss: {
           if let id = host.overlay?.content.id { host.dismissOverlay(id) }
         },
@@ -65,6 +71,7 @@ struct ModOverlayContent: View {
 
 private struct OverlayKeyMonitor: NSViewRepresentable {
   let active: () -> Bool
+  let overlayID: UUID
   let dismiss: () -> Void
   let reclaimFocus: () -> Void
 
@@ -74,6 +81,7 @@ private struct OverlayKeyMonitor: NSViewRepresentable {
 
   func updateNSView(_ view: MonitorView, context: Context) {
     view.active = active
+    view.overlayID = overlayID
     view.dismiss = dismiss
     view.reclaimFocus = reclaimFocus
   }
@@ -84,6 +92,7 @@ private struct OverlayKeyMonitor: NSViewRepresentable {
 
   final class MonitorView: NSView {
     var active: (() -> Bool)?
+    var overlayID: UUID?
     var dismiss: (() -> Void)?
     var reclaimFocus: (() -> Void)?
     private var monitor: Any?
@@ -110,7 +119,12 @@ private struct OverlayKeyMonitor: NSViewRepresentable {
         reclaimFocus?()
       }
       if event.type == .flagsChanged { return event }
-      switch ModOverlayKeyAction.resolve(event.charactersIgnoringModifiers, modifiers: event.modifierFlags) {
+      let editor = window.firstResponder as? ModFieldEditor
+      let editingInput = editor != nil && editor?.field?.overlayID == overlayID
+      switch ModOverlayKeyAction.resolve(
+        event.charactersIgnoringModifiers, modifiers: event.modifierFlags,
+        editingInput: editingInput, markedText: editingInput && editor?.hasMarkedText() == true
+      ) {
       case .forward:
         return event
       case .dismiss:
@@ -128,8 +142,12 @@ enum ModOverlayKeyAction {
   case dismiss
   case consume
 
-  static func resolve(_ characters: String?, modifiers: NSEvent.ModifierFlags) -> Self {
+  static func resolve(
+    _ characters: String?, modifiers: NSEvent.ModifierFlags,
+    editingInput: Bool = false, markedText: Bool = false
+  ) -> Self {
     if modifiers.contains(.command) { return .forward }
+    if editingInput, markedText || characters != String(KeyEquivalent.escape.character) { return .forward }
     switch characters {
     case String(KeyEquivalent.escape.character):
       return .dismiss
