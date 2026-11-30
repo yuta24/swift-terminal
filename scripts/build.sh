@@ -7,19 +7,25 @@ PROJECT="${PROJECT_ROOT}/App/SwiftTerminal/SwiftTerminal.xcodeproj"
 SCHEME="SwiftTerminal"
 CONFIGURATION="${1:-Debug}"
 
-set +eo pipefail
-xcodebuild \
+XCODEBUILD_ARGS=(-quiet)
+if [[ "${CI:-}" == true ]]; then
+    # Keep this checkout's Xcode intermediates out of the shared DerivedData directory.
+    PROJECT_HASH="$(printf '%s' "$PROJECT" | shasum -a 256 | cut -c1-12)"
+    XCODEBUILD_ARGS+=(-derivedDataPath "${PROJECT_ROOT}/.build/SwiftTerminal-${PROJECT_HASH}")
+fi
+if [[ -n "${CODE_SIGNING_ALLOWED:-}" ]]; then
+    XCODEBUILD_ARGS+=("CODE_SIGNING_ALLOWED=${CODE_SIGNING_ALLOWED}")
+fi
+
+if xcodebuild \
     -project "$PROJECT" \
     -scheme "$SCHEME" \
     -configuration "$CONFIGURATION" \
     build \
-    -quiet 2>&1 | grep -E "(Build |error:|warning:|BUILD FAILED|$)" || true
-EXIT_CODE=${PIPESTATUS[0]}
-set -eo pipefail
-
-if [[ $EXIT_CODE -eq 0 ]]; then
+    "${XCODEBUILD_ARGS[@]}"; then
     echo "Build succeeded (${CONFIGURATION})"
 else
+    EXIT_CODE=$?
     echo "Build failed (${CONFIGURATION})" >&2
     exit $EXIT_CODE
 fi

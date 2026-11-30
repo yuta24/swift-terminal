@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Cancel superseded PR runs only, so every commit on main keeps a result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: '2026.11.4'
+          cache: false
+
+      - name: Set up libghostty-vt
+        run: scripts/setup-libghostty.sh --prebuilt
+
+      - name: Check formatting
+        run: scripts/swiftformat.sh --lint
+
+      - name: Lint
+        run: scripts/swiftlint.sh
+
+      - name: Test
+        run: scripts/test.sh
+
+      - name: Build the unsigned app
+        env:
+          CODE_SIGNING_ALLOWED: 'NO'
+        run: scripts/build.sh

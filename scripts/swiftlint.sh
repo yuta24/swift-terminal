@@ -10,6 +10,9 @@ fi
 
 if ! command -v swiftlint &>/dev/null; then
   echo "warning: SwiftLint not installed. Run 'mise install' in the project root." >&2
+  if [[ "${CI:-}" == true ]]; then
+    exit 1
+  fi
   exit 0
 fi
 
