@@ -117,6 +117,8 @@ final class AppCoordinator {
 
     let leafIDs = sourceModel.splitTrees[sessionID]?.allLeafIDs ?? [sessionID]
     let transferredStatuses = sourceModel.leafProgramStatuses.filter { leafIDs.contains($0.key) }
+    let transferredTitles = sourceModel.leafTitles.filter { leafIDs.contains($0.key) }
+    let sidebarPanesCollapsed = sourceModel.sidebarCollapsedSessionIDs.contains(sessionID)
     var transferredPwds: [UUID: String] = [:]
     for leafID in leafIDs {
       if let pwd = sourceModel.leafWorkingDirectories[leafID] {
@@ -131,13 +133,16 @@ final class AppCoordinator {
       return
     }
 
-    destModel.attachSession(session, at: adjustedIndex)
+    destModel.attachSession(session, at: adjustedIndex, sidebarPanesCollapsed: sidebarPanesCollapsed)
     if let layout = rexControllers[sessionID]?.layout {
       // The split tree does not travel with the tab; the server's layout is the source of truth.
       destModel.applyRemoteLayout(layout, for: sessionID)
     }
     for (leafID, pwd) in transferredPwds {
       destModel.updatePwd(pwd, for: leafID)
+    }
+    for (leafID, title) in transferredTitles {
+      destModel.storeLeafTitle(title, for: leafID)
     }
     for (leafID, records) in transferredStatuses {
       destModel.updateProgramStatus(records, for: leafID)

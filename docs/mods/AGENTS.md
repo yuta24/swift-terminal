@@ -59,6 +59,10 @@ statuses when the server forwards OSC 7501 in the attached stream. Servers
 that omit those sequences leave the pane without status. Reattaching from a
 fresh Rex snapshot clears existing status. New reports populate it again.
 
+To clear every OSC 7501 record in a pane parsed by libghostty-vt, send
+`state=clear` with the `id` key omitted. An explicit empty `id=` is an invalid
+record ID, so libghostty-vt ignores `state=clear:id=`.
+
 herdr-core panes follow the core's status events. On program exit the core
 also clears `done` and `error`. When the record limit is exceeded, the core
 evicts by ID order. A dismissed record stays hidden while its fields are

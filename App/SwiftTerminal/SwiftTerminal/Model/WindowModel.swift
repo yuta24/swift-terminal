@@ -25,7 +25,9 @@ final class WindowModel: Identifiable {
   private(set) var focusedLeafIDs: [UUID: UUID] = [:]
   /// リーフ ID ごとの作業ディレクトリ（OSC 7 由来）。
   private(set) var leafWorkingDirectories: [UUID: String] = [:]
+  private(set) var leafTitles: [UUID: String] = [:]
   private(set) var leafProgramStatuses: [UUID: ProgramStatusRecords] = [:]
+  private(set) var sidebarCollapsedSessionIDs: Set<UUID> = []
   /// 構造変化のバージョン。セッション・スプリットの追加・削除で増加する。
   private(set) var structuralVersion = 0
   /// Rex タブごとのズーム中リーフ（サーバーのレイアウトに従う）。
@@ -49,6 +51,7 @@ final class WindowModel: Identifiable {
     splitTrees = snapshot.splitTrees
     focusedLeafIDs = snapshot.focusedLeafIDs
     leafWorkingDirectories = snapshot.workingDirectories ?? [:]
+    sidebarCollapsedSessionIDs = Set(snapshot.sidebarCollapsedSessionIDs ?? []).intersection(sessions.map(\.id))
     sessionNumber = snapshot.sessionNumber
   }
 
@@ -131,9 +134,9 @@ final class WindowModel: Identifiable {
     bellSessionIDs.remove(id)
     splitTrees.removeValue(forKey: id)
     focusedLeafIDs.removeValue(forKey: id)
+    sidebarCollapsedSessionIDs.remove(id)
     for leafID in leafIDs {
-      leafWorkingDirectories.removeValue(forKey: leafID)
-      leafProgramStatuses.removeValue(forKey: leafID)
+      removeLeafState(leafID)
     }
     fixupSelection(afterRemovalOf: id, at: index)
     structuralVersion += 1
@@ -153,22 +156,24 @@ final class WindowModel: Identifiable {
     selectSession(sessions[(index - 1 + sessions.count) % sessions.count].id)
   }
 
-  /// セッションのタイトルを更新する。
-  /// リーフ ID が渡された場合はセッション ID に解決する。
-  /// フォーカス中のリーフからのみタイトルを反映する。
+  /// リーフのタイトルを記録し、既存の条件を満たす通知はタブ名にも反映する。
   func updateTitle(_ title: String, for leafOrSessionID: UUID) {
-    let resolvedID: UUID
-    if sessions.contains(where: { $0.id == leafOrSessionID }) {
-      resolvedID = leafOrSessionID
-    } else if let sid = sessionID(forLeaf: leafOrSessionID) {
-      resolvedID = sid
-    } else {
-      return
-    }
+    guard let resolvedID = sessionID(forLeaf: leafOrSessionID) else { return }
+    storeLeafTitle(title, for: leafOrSessionID)
     let focusedLeaf = focusedLeafIDs[resolvedID] ?? resolvedID
     guard leafOrSessionID == focusedLeaf || leafOrSessionID == resolvedID else { return }
     guard let index = sessions.firstIndex(where: { $0.id == resolvedID }) else { return }
     sessions[index].title = title
+  }
+
+  func storeLeafTitle(_ title: String, for leafID: UUID) {
+    guard let tab = sessionID(forLeaf: leafID), splitTrees[tab]?.contains(leafID) ?? (tab == leafID) else { return }
+    leafTitles[leafID] = title.isEmpty ? nil : title
+  }
+
+  func toggleSidebarPanes(for sessionID: UUID) {
+    guard sessions.contains(where: { $0.id == sessionID }) else { return }
+    sidebarCollapsedSessionIDs.formSymmetricDifference([sessionID])
   }
 
   /// 同一ウィンドウ内でセッションを移動する。
@@ -195,9 +200,9 @@ final class WindowModel: Identifiable {
     bellSessionIDs.remove(id)
     splitTrees.removeValue(forKey: id)
     focusedLeafIDs.removeValue(forKey: id)
+    sidebarCollapsedSessionIDs.remove(id)
     for leafID in leafIDs {
-      leafWorkingDirectories.removeValue(forKey: leafID)
-      leafProgramStatuses.removeValue(forKey: leafID)
+      removeLeafState(leafID)
     }
     fixupSelection(afterRemovalOf: id, at: index)
     structuralVersion += 1
@@ -208,9 +213,10 @@ final class WindowModel: Identifiable {
   /// - Parameters:
   ///   - session: 挿入するセッション。
   ///   - index: 挿入位置。`nil` の場合は末尾に追加。
-  func attachSession(_ session: TerminalSession, at index: Int? = nil) {
+  func attachSession(_ session: TerminalSession, at index: Int? = nil, sidebarPanesCollapsed: Bool = false) {
     let insertIndex = min(index ?? sessions.count, sessions.count)
     sessions.insert(session, at: insertIndex)
+    if sidebarPanesCollapsed { sidebarCollapsedSessionIDs.insert(session.id) }
     selectedSessionID = session.id
     structuralVersion += 1
   }
@@ -328,8 +334,6 @@ extension WindowModel {
     }
 
     guard let newTree = tree.removing(leafID) else {
-      splitTrees.removeValue(forKey: sessionID)
-      focusedLeafIDs.removeValue(forKey: sessionID)
       closeSession(sessionID)
       return
     }
@@ -340,8 +344,7 @@ extension WindowModel {
       sessions[index].herdrCore = nil
     }
     splitTrees[sessionID] = newTree
-    leafWorkingDirectories.removeValue(forKey: leafID)
-    leafProgramStatuses.removeValue(forKey: leafID)
+    removeLeafState(leafID)
     if previousFocus == leafID, let nextFocus {
       setFocusedLeaf(nextFocus, for: sessionID)
     }
@@ -399,8 +402,7 @@ extension WindowModel {
     var changed = false
     if old != layout.tree {
       for gone in (old?.allLeafIDs ?? [tabID]) where !layout.tree.contains(gone) {
-        leafWorkingDirectories.removeValue(forKey: gone)
-        leafProgramStatuses.removeValue(forKey: gone)
+        removeLeafState(gone)
       }
       splitTrees[tabID] = layout.tree
       changed = true
@@ -454,6 +456,12 @@ extension WindowModel {
     return splitTrees.values.contains { $0.contains(leafID) }
   }
 
+  private func removeLeafState(_ leafID: UUID) {
+    leafTitles.removeValue(forKey: leafID)
+    leafWorkingDirectories.removeValue(forKey: leafID)
+    leafProgramStatuses.removeValue(forKey: leafID)
+  }
+
   /// ディバイダーリサイズによるスプリットツリーの更新を反映する。
   func updateSplitTree(_ tree: SplitNode, for sessionID: UUID) {
     splitTrees[sessionID] = tree
@@ -470,7 +478,9 @@ extension WindowModel {
       splitTrees: splitTrees,
       focusedLeafIDs: focusedLeafIDs,
       sessionNumber: sessionNumber,
-      workingDirectories: workingDirectories.isEmpty ? nil : workingDirectories
+      workingDirectories: workingDirectories.isEmpty ? nil : workingDirectories,
+      sidebarCollapsedSessionIDs: sidebarCollapsedSessionIDs.isEmpty
+        ? nil : sessions.map(\.id).filter { sidebarCollapsedSessionIDs.contains($0) }
     )
   }
 

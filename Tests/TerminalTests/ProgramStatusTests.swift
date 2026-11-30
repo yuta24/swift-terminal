@@ -46,6 +46,24 @@ struct ProgramStatusTests {
     #expect(records.children.contains { $0.id == "extra" })
   }
 
+  @Test func clearRequiresOmittingTheIDToRemoveAllRecords() throws {
+    let terminal = try StatusTerminal()
+    terminal.feed("state=working:app=builder")
+    terminal.feed("state=blocked:id=build/test")
+    let before = try terminal.flush()
+    #expect(before.root?.state == .working)
+    #expect(before.children.map(\.id) == ["build/test"])
+
+    terminal.feed("state=clear:id=")
+    #expect(terminal.delays == [.milliseconds(100)])
+    #expect(terminal.deliveries == [before])
+
+    terminal.feed("state=clear")
+    let after = try terminal.flush()
+    #expect(after.root == nil)
+    #expect(after.children.isEmpty)
+  }
+
   @Test(arguments: ["A", "D;0"]) func promptAndCommandEndClearOngoingRecords(_ marker: String) throws {
     let terminal = try StatusTerminal()
     terminal.feed("state=idle")

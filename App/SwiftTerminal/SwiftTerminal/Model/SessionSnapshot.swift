@@ -20,4 +20,5 @@ struct WindowSnapshot: Codable {
   var sessionNumber: Int
   /// リーフごとの作業ディレクトリ。
   var workingDirectories: [UUID: String]?
+  var sidebarCollapsedSessionIDs: [UUID]?
 }
