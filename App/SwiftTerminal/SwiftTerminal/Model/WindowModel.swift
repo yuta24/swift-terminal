@@ -34,6 +34,7 @@ final class WindowModel: Identifiable {
   private(set) var remoteZoomedLeaves: [UUID: UUID] = [:]
   /// Rex タブへの操作の送り先。`nil` ならローカルのみ。
   weak var remoteHandler: (any RemoteTabHandling)?
+  @ObservationIgnored weak var agentStatusNotifier: AgentStatusNotifier?
   @ObservationIgnored lazy var modHost = ModHost(model: self)
   private var sessionNumber = 0
 
@@ -202,7 +203,7 @@ final class WindowModel: Identifiable {
     focusedLeafIDs.removeValue(forKey: id)
     sidebarCollapsedSessionIDs.remove(id)
     for leafID in leafIDs {
-      removeLeafState(leafID)
+      removeLeafState(leafID, transferring: true)
     }
     fixupSelection(afterRemovalOf: id, at: index)
     structuralVersion += 1
@@ -370,13 +371,6 @@ extension WindowModel {
     if let tab = remoteTab(forLeaf: leafID), tab != leafID { remoteHandler?.remoteFocus(tab: tab, leaf: leafID) }
   }
 
-  func selectPane(_ leafID: UUID) {
-    guard let tab = sessionID(forLeaf: leafID), splitTrees[tab]?.contains(leafID) ?? (tab == leafID) else { return }
-    setFocusedLeaf(leafID, for: tab)
-    selectSession(tab)
-    if !modHost.capturesFocus { modHost.restoreTerminalFocus?(.init(tab: tab, leaf: leafID)) }
-  }
-
   /// フォーカス中の Rex ペインのズームを切り替える（サーバーが状態を持つ）。
   func toggleRemoteZoom() {
     guard let tab = selectedSessionID, let remote = remoteTab(forLeaf: tab) else { return }
@@ -428,26 +422,25 @@ extension WindowModel {
   }
 
   func updateProgramStatus(_ snapshot: ProgramStatusRecords, for leafID: UUID) {
-    guard let tab = sessionID(forLeaf: leafID), splitTrees[tab]?.contains(leafID) ?? (tab == leafID) else { return }
+    guard paneSessionID(for: leafID) != nil else { return }
     var records = snapshot
     if let previous = leafProgramStatuses[leafID] { records.retainAcknowledgements(from: previous) }
     leafProgramStatuses[leafID] = records
+    agentStatusNotifier?.update(.init(windowID: id, paneID: leafID), visible: SidebarTab.paneStatus(records))
   }
 
   func acknowledgeProgramStatus(for leafID: UUID) {
     guard var records = leafProgramStatuses[leafID], records.acknowledgeFinished() else { return }
     leafProgramStatuses[leafID] = records
+    agentStatusNotifier?.acknowledgeFinished(
+      .init(windowID: id, paneID: leafID),
+      visible: SidebarTab.paneStatus(records)
+    )
   }
 
   /// コマンド完了を処理する（OSC 133）。
   func handleCommandFinished(exitCode: Int16, duration: UInt64, for leafID: UUID) {
     modHost.commandFinished(exitCode: exitCode, duration: duration, pane: leafID)
-  }
-
-  /// 指定リーフが現在アクティブタブのフォーカス中ペインかどうか。
-  func isLeafActiveAndFocused(_ leafID: UUID) -> Bool {
-    guard let sessionID = sessionID(forLeaf: leafID) else { return false }
-    return sessionID == selectedSessionID && focusedLeaf(for: sessionID) == leafID
   }
 
   /// 指定されたリーフ ID がこのウィンドウに存在するか判定する。
@@ -456,10 +449,11 @@ extension WindowModel {
     return splitTrees.values.contains { $0.contains(leafID) }
   }
 
-  private func removeLeafState(_ leafID: UUID) {
+  private func removeLeafState(_ leafID: UUID, transferring: Bool = false) {
     leafTitles.removeValue(forKey: leafID)
     leafWorkingDirectories.removeValue(forKey: leafID)
     leafProgramStatuses.removeValue(forKey: leafID)
+    if !transferring { agentStatusNotifier?.close(.init(windowID: id, paneID: leafID)) }
   }
 
   /// ディバイダーリサイズによるスプリットツリーの更新を反映する。
@@ -482,16 +476,5 @@ extension WindowModel {
       sidebarCollapsedSessionIDs: sidebarCollapsedSessionIDs.isEmpty
         ? nil : sessions.map(\.id).filter { sidebarCollapsedSessionIDs.contains($0) }
     )
-  }
-
-  /// リーフ ID からそれを含むセッション ID を検索する。
-  private func sessionID(forLeaf leafID: UUID) -> UUID? {
-    if sessions.contains(where: { $0.id == leafID }) {
-      return leafID
-    }
-    for (sessionID, tree) in splitTrees where tree.contains(leafID) {
-      return sessionID
-    }
-    return nil
   }
 }

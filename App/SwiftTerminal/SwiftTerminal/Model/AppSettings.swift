@@ -22,6 +22,7 @@ final class AppSettings {
   var restoreSession: Bool = false
   /// コマンド完了通知の閾値（秒）。`nil` の場合は通知無効。
   var notifyAfterSeconds: Double?
+  var agentNotifications = AgentNotificationSettings()
   /// スクロールバーを表示するかどうか。
   var showScrollbar: Bool = true
   var loadMods = true
@@ -51,6 +52,13 @@ final class AppSettings {
     command = snapshot.command
     restoreSession = snapshot.restoreSession ?? false
     notifyAfterSeconds = snapshot.notifyAfterSeconds
+    agentNotifications = AgentNotificationSettings(
+      enabled: snapshot.notifyAgentStatus ?? true,
+      blocked: snapshot.notifyAgentBlocked ?? true,
+      error: snapshot.notifyAgentError ?? true,
+      done: snapshot.notifyAgentDone ?? true,
+      playSound: snapshot.notifyAgentSound ?? true
+    )
     showScrollbar = snapshot.showScrollbar ?? true
     loadMods = snapshot.loadMods ?? true
     modExecApprovals = snapshot.modExecApprovals ?? [:]
@@ -66,6 +74,11 @@ final class AppSettings {
       command: command,
       restoreSession: restoreSession ? true : nil,
       notifyAfterSeconds: notifyAfterSeconds,
+      notifyAgentStatus: agentNotifications.enabled ? nil : false,
+      notifyAgentBlocked: agentNotifications.blocked ? nil : false,
+      notifyAgentError: agentNotifications.error ? nil : false,
+      notifyAgentDone: agentNotifications.done ? nil : false,
+      notifyAgentSound: agentNotifications.playSound ? nil : false,
       showScrollbar: showScrollbar ? nil : false,
       loadMods: loadMods ? nil : false,
       modExecApprovals: modExecApprovals.isEmpty ? nil : modExecApprovals,
@@ -173,6 +186,11 @@ struct SettingsSnapshot: Codable {
   var command: String?
   var restoreSession: Bool?
   var notifyAfterSeconds: Double?
+  var notifyAgentStatus: Bool?
+  var notifyAgentBlocked: Bool?
+  var notifyAgentError: Bool?
+  var notifyAgentDone: Bool?
+  var notifyAgentSound: Bool?
   var showScrollbar: Bool?
   var loadMods: Bool?
   var modExecApprovals: [String: [String]]?
@@ -186,6 +204,11 @@ struct SettingsSnapshot: Codable {
     case command
     case restoreSession = "restore-session"
     case notifyAfterSeconds = "notify-after-seconds"
+    case notifyAgentStatus = "notify-agent-status"
+    case notifyAgentBlocked = "notify-agent-blocked"
+    case notifyAgentError = "notify-agent-error"
+    case notifyAgentDone = "notify-agent-done"
+    case notifyAgentSound = "notify-agent-sound"
     case showScrollbar = "show-scrollbar"
     case loadMods = "load-mods"
     case modExecApprovals = "mod-exec-approvals"

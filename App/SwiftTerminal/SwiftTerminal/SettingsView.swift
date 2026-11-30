@@ -122,12 +122,21 @@ private struct GeneralTab: View {
               .labelsHidden()
           }
         }
+        Toggle("Notify when an agent needs attention", isOn: $settings.agentNotifications.enabled)
+        if settings.agentNotifications.enabled {
+          Toggle("Blocked", isOn: $settings.agentNotifications.blocked)
+          Toggle("Error", isOn: $settings.agentNotifications.error)
+          Toggle("Done", isOn: $settings.agentNotifications.done)
+        }
+        Toggle("Play sound", isOn: $settings.agentNotifications.playSound)
+          .disabled(!settings.agentNotifications.enabled)
       }
     }
     .formStyle(.grouped)
     .onChange(of: settings.command) { _, _ in settings.saveAndApply() }
     .onChange(of: settings.restoreSession) { _, _ in settings.saveOnly() }
     .onChange(of: settings.notifyAfterSeconds) { _, _ in settings.saveOnly() }
+    .onChange(of: settings.agentNotifications) { _, _ in settings.saveOnly() }
   }
 
   private var commandBinding: Binding<String> {
