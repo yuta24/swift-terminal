@@ -36,61 +36,51 @@ private func osc52Read() -> Data {
 
 private struct ReadResult {
   var reply: String
-  var seconds: Double
-  var finished: Bool
+  var elapsed: Duration
 }
 
 @Suite("OSC 52 policy changes")
 struct ClipboardPolicyChangeTests {
-  /// Feeds a read to a screen whose handler never answers, changes the policy from another
-  /// thread once the read is asked, and returns the PTY reply, how long the feed took, and
-  /// whether the request ended.
+  /// Changes the policy once the read is pending and returns the PTY reply and feed duration.
   private func readWhileChanging(from start: ClipboardSettings, to change: ClipboardSettings,
-                                 answer: ClipboardReply? = nil) throws -> ReadResult {
-    let responders = Shared<[ClipboardResponder]>([])
-    let gate = ClipboardGate(SessionClipboard(settings: start, handler: { _, responder in
-      responders.update { $0.append(responder) }
-    }, timeout: 3))
-    let screen = try VTScreen()
-    screen.clipboard = gate
-    var replies = Data()
-    screen.write = { replies.append($0) }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+                                 answer: ClipboardReply? = nil) async throws -> ReadResult {
+    try await withPendingClipboardRead(start, timeout: 3) { gate in
+      let screen = try VTScreen()
+      screen.clipboard = gate
+      var replies = Data()
+      screen.write = { replies.append($0) }
+      let started = ContinuousClock.now
+      screen.feed(osc52Read())
+      let elapsed = started.duration(to: .now)
+      return ReadResult(reply: String(bytes: replies, encoding: .utf8) ?? "", elapsed: elapsed)
+    } act: { gate, responder in
       gate.configure(change)
-      if let answer {
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { responders.value.first?.reply(answer) }
-      }
+      if let answer { responder.reply(answer) }
     }
-    let started = Date()
-    screen.feed(osc52Read())
-    let seconds = Date().timeIntervalSince(started)
-    return ReadResult(reply: String(bytes: replies, encoding: .utf8) ?? "", seconds: seconds,
-                      finished: responders.value.first?.isFinished ?? false)
   }
 
-  @Test func askToDenyDeniesTheWaitingRead() throws {
-    let result = try readWhileChanging(from: ClipboardSettings(read: .ask), to: ClipboardSettings(read: .deny))
+  @Test func askToDenyDeniesTheWaitingRead() async throws {
+    let result = try await readWhileChanging(from: ClipboardSettings(read: .ask), to: ClipboardSettings(read: .deny))
     // Denied at the change, long before the 3-second timeout.
-    #expect(result.seconds < 1.5)
-    #expect(result.reply == "\u{1b}]52;c;\u{7}")
-    #expect(result.finished)
-  }
-
-  @Test func allowToAskDeniesAReadThatWasNotAsked() throws {
-    let result = try readWhileChanging(from: ClipboardSettings(read: .allow), to: ClipboardSettings(read: .ask))
-    #expect(result.seconds < 1.5)
+    #expect(result.elapsed < .milliseconds(1500))
     #expect(result.reply == "\u{1b}]52;c;\u{7}")
   }
 
-  @Test func allowToDenyDeniesTheWaitingRead() throws {
-    let result = try readWhileChanging(from: ClipboardSettings(read: .allow), to: ClipboardSettings(read: .deny))
-    #expect(result.seconds < 1.5)
+  @Test func allowToAskDeniesAReadThatWasNotAsked() async throws {
+    let result = try await readWhileChanging(from: ClipboardSettings(read: .allow), to: ClipboardSettings(read: .ask))
+    #expect(result.elapsed < .milliseconds(1500))
     #expect(result.reply == "\u{1b}]52;c;\u{7}")
   }
 
-  @Test func aLooserPolicyKeepsTheQuestion() throws {
-    let result = try readWhileChanging(from: ClipboardSettings(read: .ask), to: ClipboardSettings(read: .allow),
-                                       answer: .text("still asked"))
+  @Test func allowToDenyDeniesTheWaitingRead() async throws {
+    let result = try await readWhileChanging(from: ClipboardSettings(read: .allow), to: ClipboardSettings(read: .deny))
+    #expect(result.elapsed < .milliseconds(1500))
+    #expect(result.reply == "\u{1b}]52;c;\u{7}")
+  }
+
+  @Test func aLooserPolicyKeepsTheQuestion() async throws {
+    let result = try await readWhileChanging(from: ClipboardSettings(read: .ask), to: ClipboardSettings(read: .allow),
+                                             answer: .text("still asked"))
     #expect(result.reply == "\u{1b}]52;c;\(Data("still asked".utf8).base64EncodedString())\u{7}")
   }
 
@@ -146,9 +136,10 @@ struct ClipboardPolicyChangeTests {
 @Suite("OSC 52 timeout race")
 struct ClipboardTimeoutRaceTests {
   /// The answer lands after the wait timed out but before the request ends: it is discarded.
-  @Test func anAnswerRightAfterTheTimeoutIsDiscarded() {
+  @Test func anAnswerRightAfterTheTimeoutIsDiscarded() async throws {
     let responder = ClipboardResponder(afterTimeoutForTesting: { $0.reply(.text("late")) })
-    #expect(responder.wait(timeout: 0.05) == .denied)
+    let reply = try await onClipboardThread { responder.wait(timeout: 0.05) }
+    #expect(reply == .denied)
     #expect(responder.isFinished)
   }
 

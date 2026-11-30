@@ -1,5 +1,7 @@
 # swift-terminal
 
+[![CI](https://github.com/yuta24/swift-terminal/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yuta24/swift-terminal/actions/workflows/ci.yml)
+
 A macOS 26+ terminal app and reusable Swift `Terminal` library, powered by the
 stable **libghostty-vt 1.0.2** C ABI (`GhosttyVt`). The app provides tabs, splits,
 sidebar, search, appearance settings, and per-pane working directories.
@@ -10,6 +12,10 @@ mise exec -- ./scripts/setup-libghostty.sh
 ./scripts/build.sh
 ./scripts/test.sh
 ```
+
+On pull requests and pushes to `main`, CI sets up the prebuilt libghostty-vt on
+macOS, checks Swift formatting and lint, runs the Swift package tests, and
+builds an unsigned Debug app.
 
 `vendor/ghostty-vt.xcframework` is generated and ignored by Git. The setup script
 pins the release revision and the official artifact's checksum; it regenerates
