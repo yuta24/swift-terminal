@@ -116,6 +116,7 @@ final class AppCoordinator {
     }
 
     let leafIDs = sourceModel.splitTrees[sessionID]?.allLeafIDs ?? [sessionID]
+    let transferredStatuses = sourceModel.leafProgramStatuses.filter { leafIDs.contains($0.key) }
     var transferredPwds: [UUID: String] = [:]
     for leafID in leafIDs {
       if let pwd = sourceModel.leafWorkingDirectories[leafID] {
@@ -137,6 +138,10 @@ final class AppCoordinator {
     }
     for (leafID, pwd) in transferredPwds {
       destModel.updatePwd(pwd, for: leafID)
+    }
+    for (leafID, records) in transferredStatuses {
+      destModel.updateProgramStatus(records, for: leafID)
+      if destModel.isLeafActiveAndFocused(leafID) { destModel.acknowledgeProgramStatus(for: leafID) }
     }
   }
 }

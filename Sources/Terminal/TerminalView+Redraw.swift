@@ -52,6 +52,9 @@ extension TerminalView {
   @objc func cursorWindowKeyChanged(_ notification: Notification) {
     guard let window, notification.object as? NSWindow === window else { return }
     setNeedsDisplay(cursorRect)
+    if notification.name == NSWindow.didBecomeKeyNotification, wantsFocus, tabVisible, window.firstResponder === self {
+      onGainKeyFocus?()
+    }
   }
 
   func cellRect(column: Int, row: Int) -> NSRect {

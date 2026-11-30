@@ -24,16 +24,45 @@ st.render(state => st.box({ direction: "column", gap: 4, padding: 8 },
 
 - Return a tree of `st.box`, `st.text`, and `st.button` from `st.render`.
   The read-only state includes the window ID, selected tab, tab titles, pane
-  IDs, focus, and current working directories. Keep mod data in JS variables.
+  IDs, focus, current working directories, and program status. Keep mod data in JS variables.
 - Use `st.on("state", fn)` or `st.on("commandFinished", fn)`. The command
   event carries `paneId`, `exitCode`, and `durationMs`.
 - State changes, events, clicks, and `setTimeout` callbacks refresh the
   panel and any open overlay. Call `st.rerender()` to request another refresh.
 - Use `st.run` with `tab.new`, `tab.select`, `tab.close`, `pane.split`,
-  or `pane.focus`. See the type definitions for the arguments. Use
+  `pane.focus`, or `pane.select`. See the type definitions for the arguments. Use
   `st.toast` for a window message and `console.log` for Console.app logs.
 - Save either file to reload. **Reload Mods** also restarts mods. **Settings →
   Mods** lists the loaded mods and errors, and **Load mods** turns them off.
+
+## Program status
+
+Programs use OSC 7501 to report `idle`, `working`, `done`, `blocked`, or `error`.
+Read `state.tabs[].panes[].status` in a renderer or a `state` handler. It is
+`null` when the pane has no visible records. The top-level fields describe the
+root record and are all `null` if only named records exist. `records` contains
+the named records, sorted by `id`. A named record with no `app` uses the nearest
+ancestor's `app` when available. `progress` is an integer from 0 to 100 or `null`.
+Only `blocked` records can have a `kind` (`permission`, `question`, or `auth`).
+
+Status updates are grouped in 100 ms batches. Focusing the pane dismisses
+`done` and `error`. Run `st.run("pane.select", { paneId: pane.id })` to select
+the pane's tab and focus the pane. An ID outside this window has no effect.
+
+Treat `title` and `message` as untrusted plain text and identify the pane when
+displaying them. The [agents example](examples/agents/) shows a right-hand
+panel that puts blocked panes first.
+
+Local and Rex panes clear `working` and `blocked` on a shell prompt or program
+exit and evict the least recently updated record at the limit. Rex panes get
+statuses when the server forwards OSC 7501 in the attached stream. Servers
+that omit those sequences leave the pane without status. Reattaching from a
+fresh Rex snapshot clears existing status. New reports populate it again.
+
+herdr-core panes follow the core's status events. On program exit the core
+also clears `done` and `error`. When the record limit is exceeded, the core
+evicts by ID order. A dismissed record stays hidden while its fields are
+unchanged, even if the program sends the same `done` or `error` again.
 
 ## Shortcuts and overlays
 

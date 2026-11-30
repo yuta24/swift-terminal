@@ -1,5 +1,6 @@
 import Foundation
 import Terminal
+import TerminalSession
 
 /// 単一ウィンドウ内のタブ（セッション）群を管理するモデル。
 ///
@@ -24,6 +25,7 @@ final class WindowModel: Identifiable {
   private(set) var focusedLeafIDs: [UUID: UUID] = [:]
   /// リーフ ID ごとの作業ディレクトリ（OSC 7 由来）。
   private(set) var leafWorkingDirectories: [UUID: String] = [:]
+  private(set) var leafProgramStatuses: [UUID: ProgramStatusRecords] = [:]
   /// 構造変化のバージョン。セッション・スプリットの追加・削除で増加する。
   private(set) var structuralVersion = 0
   /// Rex タブごとのズーム中リーフ（サーバーのレイアウトに従う）。
@@ -66,8 +68,10 @@ final class WindowModel: Identifiable {
   /// 指定されたセッションを選択状態にする。
   /// - Parameter id: 選択するセッションの ID。
   func selectSession(_ id: UUID) {
+    let changed = selectedSessionID != id
     selectedSessionID = id
     bellSessionIDs.remove(id)
+    if changed { acknowledgeProgramStatus(for: focusedLeaf(for: id)) }
   }
 
   /// 指定されたセッション（またはリーフ）にベルマークを付与する。
@@ -129,6 +133,7 @@ final class WindowModel: Identifiable {
     focusedLeafIDs.removeValue(forKey: id)
     for leafID in leafIDs {
       leafWorkingDirectories.removeValue(forKey: leafID)
+      leafProgramStatuses.removeValue(forKey: leafID)
     }
     fixupSelection(afterRemovalOf: id, at: index)
     structuralVersion += 1
@@ -192,6 +197,7 @@ final class WindowModel: Identifiable {
     focusedLeafIDs.removeValue(forKey: id)
     for leafID in leafIDs {
       leafWorkingDirectories.removeValue(forKey: leafID)
+      leafProgramStatuses.removeValue(forKey: leafID)
     }
     fixupSelection(afterRemovalOf: id, at: index)
     structuralVersion += 1
@@ -298,8 +304,8 @@ extension WindowModel {
     default:
       tree.nextLeaf(after: leafID)
     }
-    if let targetID {
-      focusedLeafIDs[sessionID] = targetID
+    if let targetID, targetID != focusedLeaf(for: sessionID) {
+      setFocusedLeaf(targetID, for: sessionID)
     }
   }
 
@@ -328,14 +334,16 @@ extension WindowModel {
       return
     }
 
+    let previousFocus = focusedLeaf(for: sessionID)
     let nextFocus = tree.siblingLeafID(of: leafID) ?? newTree.allLeafIDs.first
     if leafID == sessionID, let index = sessions.firstIndex(where: { $0.id == sessionID }) {
       sessions[index].herdrCore = nil
     }
     splitTrees[sessionID] = newTree
     leafWorkingDirectories.removeValue(forKey: leafID)
-    if focusedLeafIDs[sessionID] == leafID {
-      focusedLeafIDs[sessionID] = nextFocus
+    leafProgramStatuses.removeValue(forKey: leafID)
+    if previousFocus == leafID, let nextFocus {
+      setFocusedLeaf(nextFocus, for: sessionID)
     }
     structuralVersion += 1
   }
@@ -355,7 +363,15 @@ extension WindowModel {
   /// フォーカス中のリーフを設定する。
   func setFocusedLeaf(_ leafID: UUID, for sessionID: UUID) {
     focusedLeafIDs[sessionID] = leafID
+    if selectedSessionID == sessionID { acknowledgeProgramStatus(for: leafID) }
     if let tab = remoteTab(forLeaf: leafID), tab != leafID { remoteHandler?.remoteFocus(tab: tab, leaf: leafID) }
+  }
+
+  func selectPane(_ leafID: UUID) {
+    guard let tab = sessionID(forLeaf: leafID), splitTrees[tab]?.contains(leafID) ?? (tab == leafID) else { return }
+    setFocusedLeaf(leafID, for: tab)
+    selectSession(tab)
+    if !modHost.capturesFocus { modHost.restoreTerminalFocus?(.init(tab: tab, leaf: leafID)) }
   }
 
   /// フォーカス中の Rex ペインのズームを切り替える（サーバーが状態を持つ）。
@@ -378,11 +394,13 @@ extension WindowModel {
   /// サーバーの `session.view` から作ったレイアウトを反映する。
   func applyRemoteLayout(_ layout: RexWindowLayout, for tabID: UUID) {
     guard sessions.contains(where: { $0.id == tabID }) else { return }
+    let previousFocus = focusedLeaf(for: tabID)
     let old = splitTrees[tabID]
     var changed = false
     if old != layout.tree {
-      for gone in (old?.allLeafIDs ?? []) where !layout.tree.contains(gone) {
+      for gone in (old?.allLeafIDs ?? [tabID]) where !layout.tree.contains(gone) {
         leafWorkingDirectories.removeValue(forKey: gone)
+        leafProgramStatuses.removeValue(forKey: gone)
       }
       splitTrees[tabID] = layout.tree
       changed = true
@@ -395,6 +413,8 @@ extension WindowModel {
       focusedLeafIDs[tabID] = layout.leaves.first
     }
     if remoteZoomedLeaves[tabID] != layout.zoomedLeaf { remoteZoomedLeaves[tabID] = layout.zoomedLeaf }
+    let focused = focusedLeaf(for: tabID)
+    if selectedSessionID == tabID, focused != previousFocus { acknowledgeProgramStatus(for: focused) }
     if changed { structuralVersion += 1 }
   }
 
@@ -403,6 +423,18 @@ extension WindowModel {
   func updatePwd(_ pwd: String, for leafID: UUID) {
     guard containsLeaf(leafID) else { return }
     leafWorkingDirectories[leafID] = pwd
+  }
+
+  func updateProgramStatus(_ snapshot: ProgramStatusRecords, for leafID: UUID) {
+    guard let tab = sessionID(forLeaf: leafID), splitTrees[tab]?.contains(leafID) ?? (tab == leafID) else { return }
+    var records = snapshot
+    if let previous = leafProgramStatuses[leafID] { records.retainAcknowledgements(from: previous) }
+    leafProgramStatuses[leafID] = records
+  }
+
+  func acknowledgeProgramStatus(for leafID: UUID) {
+    guard var records = leafProgramStatuses[leafID], records.acknowledgeFinished() else { return }
+    leafProgramStatuses[leafID] = records
   }
 
   /// コマンド完了を処理する（OSC 133）。

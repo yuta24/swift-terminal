@@ -16,6 +16,7 @@ struct HCAttempt {
     case output(UInt32, Data)
     case inputChannel(UInt32?)
     case reportedSize(Int, Int)
+    case programStatus([ProgramStatusRecords.Record])
     case waitingForRestart
     case restarted
     case exited(UInt32)
@@ -59,7 +60,11 @@ extension HerdrCoreClient {
         }
         client.channels[channel] = (attempt, role)
         switch role {
-        case .events: client.open(.input, for: attempt)
+        case .events:
+          if let terminal = json["terminals"]?.array?.first(where: { $0["address"]?.string == attempt.terminal }) {
+            Self.deliverProgramStatus(terminal, to: attempt)
+          }
+          client.open(.input, for: attempt)
         case .input:
           attempt.notify(.inputChannel(channel))
           client.open(.observer, for: attempt)
@@ -207,6 +212,7 @@ extension HerdrCoreClient {
           end(attempt, with: .failure(.rpc("not_found", "端末が削除されました")))
           return
         }
+        Self.deliverProgramStatus(record, to: attempt)
         // A running snapshot only resolves a wait already in progress. It does
         // not stand in for a restart after a future loss.
         guard case .waiting = attempts[attempt.id]?.recovery else { continue }
@@ -232,9 +238,31 @@ extension HerdrCoreClient {
         if let cols = params?["data"]?["cols"]?.int, let rows = params?["data"]?["rows"]?.int {
           attempt.notify(.reportedSize(cols, rows))
         }
+      case "status":
+        if let data = params?["data"] { Self.deliverProgramStatus(data, to: attempt) }
       default: break
       }
     }
     events[frame.channel] = line
+  }
+
+  private static func deliverProgramStatus(_ data: JSONValue, to attempt: HCAttempt) {
+    guard data["status"] != nil || data["records"] != nil || data["reported"] != nil else { return }
+    let children = data["records"]?.object ?? [:]
+    var records = children.compactMap { id, record in
+      id.isEmpty ? nil : programStatusRecord(record, id: id)
+    }
+    if let root = data["status"].flatMap({ programStatusRecord($0, id: "") }) { records.append(root) }
+    attempt.notify(.programStatus(records))
+  }
+
+  private static func programStatusRecord(_ json: JSONValue, id: String) -> ProgramStatusRecords.Record? {
+    guard let state = json["state"]?.string.flatMap(ProgramStatusRecords.Record.State.init(rawValue:))
+    else { return nil }
+    return ProgramStatusRecords.Record(
+      id: id, state: state, kind: json["kind"]?.string.flatMap(ProgramStatusRecords.Record.Kind.init(rawValue:)),
+      progress: json["progress"]?.int, app: json["app"]?.string, title: json["title"]?.string,
+      message: json["msg"]?.string
+    )
   }
 }

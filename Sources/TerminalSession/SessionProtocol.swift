@@ -40,6 +40,7 @@ public enum SessionEvent: Sendable {
   case frame(TerminalFrame)
   case title(String)
   case workingDirectory(String)
+  case programStatus(ProgramStatusRecords)
   case bell
   /// Exit code and elapsed nanoseconds (matching TerminalView.onCommandFinished).
   case commandFinished(Int16, UInt64)

@@ -115,7 +115,7 @@ struct ModLoaderTests {
     let result = await collect(loader.snapshots)
     let snapshot = try #require(result.first)
     #expect(snapshot.issues.isEmpty)
-    #expect(snapshot.scripts.map(\.manifest.id) == ["clock", "last-command", "palette", "tabs"])
+    #expect(snapshot.scripts.map(\.manifest.id) == ["agents", "clock", "last-command", "palette", "tabs"])
     for script in snapshot.scripts {
       let runtime = ModRuntime(modID: script.manifest.id, state: testState(), timeLimit: .seconds(10))
       var presentations = runtime.presentations.makeAsyncIterator()

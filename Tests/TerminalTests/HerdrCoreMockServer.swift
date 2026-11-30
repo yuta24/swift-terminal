@@ -16,6 +16,7 @@ final class HCMockServer: Sendable {
     var unavailable = false
     var holdMethod: String?
     var reuseChannel: UInt32?
+    var terminalSnapshots: [JSONValue] = []
   }
 
   struct State {
@@ -144,11 +145,12 @@ final class HCMockServer: Sendable {
       return (channel, $0.options)
     }
     let observer = json["params"]?["observe"]?.bool == true
-    let result: JSONValue = .object([
+    var result: [String: JSONValue] = [
       "channel": .int(Int(channel)),
       "resize_notifications": .bool(options.observerResize)
-    ])
-    var reply = Self.reply(id: json["id"], result: result)
+    ]
+    if method == "events.subscribe" { result["terminals"] = .array(options.terminalSnapshots) }
+    var reply = Self.reply(id: json["id"], result: .object(result))
     let kind: String? = if options.missing {
       "not_found"
     } else if method == "terminal.attach", options.finished {

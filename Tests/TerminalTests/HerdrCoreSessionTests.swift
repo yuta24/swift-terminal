@@ -11,6 +11,7 @@ final class HCEvents: Sendable {
     var errors = [String]()
     var missing = false
     var exits = [UInt32]()
+    var programStatuses = [ProgramStatusRecords]()
   }
 
   let state = Mutex(State())
@@ -22,6 +23,7 @@ final class HCEvents: Sendable {
       case let .error(error): $0.errors.append(error)
       case .restoreTargetMissing: $0.missing = true
       case let .exited(code, _): $0.exits.append(code)
+      case let .programStatus(records): $0.programStatuses.append(records)
       default: break
       }
     }
@@ -43,10 +45,16 @@ extension HerdrCoreSession {
 }
 
 struct HerdrCoreSessionTests {
-  func pane(_ server: HCMockServer, restoring: Bool = false) throws -> (HerdrCoreSession, HCEvents) {
+  func pane(_ server: HCMockServer, restoring: Bool = false,
+            scheduleProgramStatus: HerdrCoreSession
+              .ProgramStatusScheduler? = nil) throws -> (HerdrCoreSession, HCEvents) {
     let events = HCEvents()
     let reference = HerdrCoreReference(socketPath: server.path, terminal: "t7", label: "shell")
-    let session = HerdrCoreSession(reference: reference, restoring: restoring)
+    let session = HerdrCoreSession(
+      reference: reference,
+      restoring: restoring,
+      scheduleProgramStatus: scheduleProgramStatus
+    )
     try session.start(receive: events.record)
     return (session, events)
   }

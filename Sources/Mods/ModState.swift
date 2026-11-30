@@ -5,15 +5,17 @@ public struct ModState: Equatable, Sendable {
     public let id: String
     public let cwd: String?
     public let focused: Bool
+    public let status: ProgramStatus?
 
-    public init(id: String, cwd: String?, focused: Bool) {
+    public init(id: String, cwd: String?, focused: Bool, status: ProgramStatus? = nil) {
       self.id = id
       self.cwd = cwd
       self.focused = focused
+      self.status = status
     }
 
     var json: [String: Any] {
-      ["id": id, "cwd": cwd as Any? ?? NSNull(), "focused": focused]
+      ["id": id, "cwd": cwd as Any? ?? NSNull(), "focused": focused, "status": status?.json as Any? ?? NSNull()]
     }
   }
 

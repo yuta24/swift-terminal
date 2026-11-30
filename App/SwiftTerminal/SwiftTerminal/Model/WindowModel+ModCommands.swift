@@ -1,6 +1,7 @@
 import Foundation
 import Mods
 import Terminal
+import TerminalSession
 
 extension WindowModel {
   private typealias ModAction = (WindowModel, [String: String]) -> Void
@@ -12,6 +13,9 @@ extension WindowModel {
     },
     .closeTab: { model, args in
       if let id = model.modTabID(args) { model.closeSession(id) }
+    },
+    .selectPane: { model, args in
+      if let id = args["paneId"].flatMap(UUID.init(uuidString:)) { model.selectPane(id) }
     },
     .splitPane: { model, args in
       guard let tab = model.selectedSessionID, let direction = args["direction"] else { return }
@@ -50,10 +54,25 @@ extension WindowModel {
           title: session.title,
           selected: selectedSessionID == session.id,
           panes: panes.map { id in
-            ModState.Pane(id: id.uuidString, cwd: leafWorkingDirectories[id], focused: id == focused)
+            ModState.Pane(id: id.uuidString, cwd: leafWorkingDirectories[id], focused: id == focused,
+                          status: modProgramStatus(for: id))
           }
         )
       }
     )
+  }
+
+  private func modProgramStatus(for paneID: UUID) -> ModState.ProgramStatus? {
+    guard let status = leafProgramStatuses[paneID] else { return nil }
+    let root = status.root.map(Self.modStatusRecord)
+    let children = status.children.map(Self.modStatusRecord)
+    guard root != nil || !children.isEmpty else { return nil }
+    return ModState.ProgramStatus(root: root, records: children)
+  }
+
+  private static func modStatusRecord(_ record: ProgramStatusRecords.Record) -> ModState.ProgramStatus.Record {
+    ModState.ProgramStatus.Record(id: record.id, state: record.state.rawValue, kind: record.kind?.rawValue,
+                                  progress: record.progress, app: record.app, title: record.title,
+                                  message: record.message)
   }
 }
